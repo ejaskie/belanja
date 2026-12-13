@@ -380,7 +380,7 @@ export default function App() {
       ((route.name === 'studio' || route.name === 'admin') && !session));
 
   return (
-    <div className="min-h-screen bg-[#F6F4EF] dark:bg-[#0D0D0F] text-zinc-900 dark:text-zinc-100 transition-colors">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F6F4EF] dark:bg-[#0D0D0F] text-zinc-900 dark:text-zinc-100 transition-colors">
       <Navbar
         route={route}
         navigate={navigate}
@@ -395,10 +395,10 @@ export default function App() {
       />
 
       <div className="border-b border-zinc-200 dark:border-zinc-900 bg-zinc-100/70 dark:bg-[#111114]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-7 flex items-center justify-between text-[11px] font-mono text-zinc-500">
-          <div className="flex items-center gap-2">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-7 py-1 sm:py-0 flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono text-zinc-500">
+          <div className="flex items-center gap-1.5 shrink-0">
             <span
-              className={`w-1.5 h-1.5 ${
+              className={`w-1.5 h-1.5 shrink-0 ${
                 dbSource === 'supabase'
                   ? 'bg-[#3D7A5A]'
                   : dbSource === 'loading'
@@ -407,18 +407,20 @@ export default function App() {
               }`}
             />
             <span>
-              {dbSource === 'supabase' && 'PostgreSQL & Auth Aktif'}
-              {dbSource === 'loading' && 'Menyinkronkan katalog database...'}
-              {dbSource === 'local' && 'Mode Lokal (Cek konfigurasi .env)'}
+              {dbSource === 'supabase' && 'DB & Auth Aktif'}
+              {dbSource === 'loading' && 'Menyinkronkan...'}
+              {dbSource === 'local' && 'Mode Lokal'}
             </span>
           </div>
           {dbError ? (
-            <span className="text-[#E05A3A] truncate max-w-xs">{dbError}</span>
+            <span className="text-[#E05A3A] truncate max-w-[200px] sm:max-w-md">
+              {dbError}
+            </span>
           ) : (
-            <span>
+            <span className="truncate max-w-[190px] sm:max-w-none text-right">
               {session
                 ? `${isAdmin ? 'Admin' : 'Penjual'}: ${session.user.email}`
-                : 'Mode Pengunjung (Login untuk berjualan)'}
+                : 'Mode Pengunjung'}
             </span>
           )}
         </div>

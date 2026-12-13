@@ -29,3 +29,9 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(130, 130, 140, 0.5);
 }
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}

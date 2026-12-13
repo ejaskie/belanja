@@ -92,80 +92,64 @@ export default function HomeExplore({
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
       <section className="space-y-3">
-        <div className="flex flex-col md:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
-              ref={searchInputRef}
               type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari produk digital, template CV, Figma UI, source code, atau @kreator..."
-              className="w-full h-11 pl-10 pr-16 text-sm bg-white dark:bg-[#141417] border border-zinc-300 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-400 transition-colors"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari produk digital, template, atau kreator..."
+              className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-white dark:bg-[#141417] border border-zinc-300 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#E05A3A]"
             />
-            {searchQuery ? (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            ) : (
-              <kbd className="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-zinc-400 border border-zinc-200 dark:border-zinc-700">
-                /
-              </kbd>
-            )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="relative flex-1 sm:flex-initial">
-              <select
-                value={selectedFormat}
-                onChange={(e) => setSelectedFormat(e.target.value)}
-                aria-label="Filter format file"
-                className="w-full sm:w-auto h-11 px-3 text-xs font-mono bg-white dark:bg-[#141417] border border-zinc-300 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-400"
-              >
-                {FORMATS.map((fmt) => (
-                  <option key={fmt} value={fmt}>
-                    {fmt}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <select
+              value={formatFilter}
+              onChange={(e) => setFormatFilter(e.target.value)}
+              className="min-w-0 flex-1 sm:flex-initial px-2.5 sm:px-3 py-2 text-xs bg-white dark:bg-[#141417] border border-zinc-300 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 truncate"
+            >
+              <option value="ALL">Semua Format</option>
+              {availableFormats.map((fmt) => (
+                <option key={fmt} value={fmt}>
+                  {fmt}
+                </option>
+              ))}
+            </select>
 
-            <div className="relative flex-1 sm:flex-initial">
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                aria-label="Urutkan produk"
-                className="w-full sm:w-auto h-11 px-3 text-xs font-medium bg-white dark:bg-[#141417] border border-zinc-300 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-400"
-              >
-                <option value="popular">Terpopuler</option>
-                <option value="newest">Terbaru</option>
-                <option value="price-asc">Harga: Terendah</option>
-                <option value="price-desc">Harga: Tertinggi</option>
-              </select>
-            </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="min-w-0 flex-1 sm:flex-initial px-2.5 sm:px-3 py-2 text-xs bg-white dark:bg-[#141417] border border-zinc-300 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 truncate"
+            >
+              <option value="popular">Terpopuler</option>
+              <option value="newest">Terbaru</option>
+              <option value="price_low">Termurah</option>
+              <option value="price_high">Termahal</option>
+            </select>
 
-            <div className="flex border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-[#141417] h-11">
+            <div className="flex items-center border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-[#141417] shrink-0">
               <button
+                type="button"
                 onClick={() => setViewMode('grid')}
-                title="Tampilan Grid"
-                className={`px-3 flex items-center justify-center transition-colors ${
+                aria-label="Tampilan Grid"
+                className={`p-2 transition-colors ${
                   viewMode === 'grid'
                     ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    : 'text-zinc-500'
                 }`}
               >
                 <LayoutGrid className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={() => setViewMode('list')}
-                title="Tampilan List"
-                className={`px-3 flex items-center justify-center transition-colors ${
+                aria-label="Tampilan List"
+                className={`p-2 transition-colors ${
                   viewMode === 'list'
                     ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    : 'text-zinc-500'
                 }`}
               >
                 <List className="w-4 h-4" />
