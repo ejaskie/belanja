@@ -1,0 +1,252 @@
+import { useState } from 'react';
+import {
+  X,
+  QrCode,
+  CheckCircle2,
+  Download,
+  Mail,
+  ShieldCheck,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react';
+import { formatRupiah } from '../data/mockCatalog';
+import { downloadProductFile } from '../services/storageService';
+
+export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
+  const [buyerEmail, setBuyerEmail] = useState('');
+  const [step, setStep] = useState('qris'); // 'qris' | 'paid'
+  const [processing, setProcessing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [confirmedOrder, setConfirmedOrder] = useState(null);
+
+  if (!product) return null;
+
+  const handleSimulatePay = async (e) => {
+    e.preventDefault();
+    if (processing) return;
+
+    const cleanEmail = buyerEmail.trim();
+    if (!cleanEmail) {
+      setErrorMsg('Masukkan email pembeli untuk pengiriman akses file.');
+      return;
+    }
+
+    setProcessing(true);
+    setErrorMsg('');
+
+    try {
+      const orderPayload = {
+        id: `INV-${Math.floor(100000 + Math.random() * 900000)}`,
+        productId: product.id,
+        productTitle: product.title,
+        creatorUsername: product.creatorUsername,
+        buyerEmail: cleanEmail,
+        amount: Number(product.price),
+        method: 'QRIS',
+      };
+
+      const savedOrder = await onConfirmOrder(orderPayload);
+      setConfirmedOrder(savedOrder || orderPayload);
+      setStep('paid');
+    } catch (err) {
+      setErrorMsg(
+        err.message || 'Gagal memverifikasi transaksi ke database. Coba lagi.'
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      if (product.filePath) {
+        await downloadProductFile(
+          product.filePath,
+          product.fileName || `${product.slug}.${product.format.toLowerCase()}`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal mengunduh file produk.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleClose = () => {
+    setBuyerEmail('');
+    setStep('qris');
+    setErrorMsg('');
+    setConfirmedOrder(null);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[1px]">
+      <div className="w-full max-w-md bg-[#F6F4EF] dark:bg-[#111114] border-l border-zinc-200 dark:border-zinc-800 h-full flex flex-col justify-between overflow-y-auto">
+        {/* Header */}
+        <div className="p-5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+          <div>
+            <div className="text-[11px] font-mono uppercase text-[#E05A3A]">
+              Instant QRIS Checkout
+            </div>
+            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+              {product.title}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleClose}
+            className="p-1.5 border border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-5 space-y-5 flex-1">
+          {errorMsg && (
+            <div className="p-3 border border-[#E05A3A] bg-[#E05A3A]/10 text-xs text-[#E05A3A] flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {step === 'qris' ? (
+            <form onSubmit={handleSimulatePay} className="space-y-4">
+              <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#16161A] space-y-2">
+                <div className="flex items-center justify-between text-xs font-mono text-zinc-500">
+                  <span>Penjual</span>
+                  <span className="text-zinc-900 dark:text-zinc-100">
+                    @{product.creatorUsername}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs font-mono text-zinc-500">
+                  <span>Format File</span>
+                  <span className="text-zinc-900 dark:text-zinc-100">
+                    {product.format} ({product.fileSize})
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    Total Bayar QRIS
+                  </span>
+                  <span className="text-lg font-mono font-bold text-[#E05A3A] tabular-nums">
+                    {formatRupiah(product.price)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Email Pembeli (Untuk Bukti & Akses File) *
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={buyerEmail}
+                    onChange={(e) => setBuyerEmail(e.target.value)}
+                    placeholder="nama@email.com"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-white dark:bg-[#16161A] border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#E05A3A]"
+                  />
+                </div>
+              </div>
+
+              {/* Simulasi Kode QRIS */}
+              <div className="p-5 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#16161A] flex flex-col items-center text-center space-y-3">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                  Scan QRIS (Mode Simulasi)
+                </div>
+                <div className="w-40 h-40 border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 flex items-center justify-center">
+                  <QrCode className="w-28 h-28 text-zinc-900 dark:text-zinc-100 stroke-[1.5]" />
+                </div>
+                <p className="text-[11px] text-zinc-500 max-w-xs">
+                  Klik tombol di bawah untuk mensimulasikan pembayaran QRIS berhasil dan mencatat transaksi ke database.
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={processing}
+                className="w-full py-3 px-4 bg-[#E05A3A] hover:bg-[#c94b2d] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                {processing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Memverifikasi Pembayaran...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Simulasi Bayar QRIS Sekarang</span>
+                  </>
+                )}
+              </button>
+            </form>
+          ) : (
+            <div className="space-y-4">
+              <div className="p-4 border border-[#3D7A5A] bg-[#3D7A5A]/10 space-y-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#2D6247] dark:text-[#7BD4A6]">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span>Pembayaran QRIS Terverifikasi!</span>
+                </div>
+                <p className="text-xs text-zinc-700 dark:text-zinc-300">
+                  Invoice{' '}
+                  <strong className="font-mono">{confirmedOrder?.id}</strong>{' '}
+                  telah tercatat di sistem dan saldo penjual otomatis diperbarui.
+                </p>
+              </div>
+
+              <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#16161A] space-y-2 text-xs font-mono">
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Pembeli</span>
+                  <span>{confirmedOrder?.buyerEmail}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Nominal</span>
+                  <span>{formatRupiah(product.price)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Status Escrow</span>
+                  <span className="text-amber-600 dark:text-amber-400">
+                    Ditahan 1×36 Jam
+                  </span>
+                </div>
+              </div>
+
+              {product.filePath ? (
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  disabled={downloading}
+                  className="w-full py-3 px-4 bg-[#3D7A5A] hover:bg-[#316449] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {downloading
+                      ? 'Menyiapkan Tautan Unduhan...'
+                      : `Unduh File (${product.fileName || product.format})`}
+                  </span>
+                </button>
+              ) : (
+                <div className="p-3 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 text-center">
+                  Produk demo ini tidak memiliki lampiran file fisik di Storage.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 text-[11px] font-mono text-zinc-500 text-center">
+          Transaksi dilindungi sistem escrow 1×36 jam
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,900 @@
+import { useState, useEffect, useCallback } from 'react';
+import {
+  ShieldCheck,
+  Receipt,
+  Package,
+  Wallet,
+  Sliders,
+  Trash2,
+  Globe,
+  Lock,
+  Search,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  AlertCircle,
+  RefreshCw,
+  ArrowUpRight,
+  Save,
+} from 'lucide-react';
+import { formatRupiah } from '../data/mockCatalog';
+import {
+  fetchAdminOperationsData,
+  adminDeleteProduct,
+  adminSetProductVisibility,
+  adminProcessWithdrawal,
+  updatePlatformSettings,
+} from '../services/adminService';
+import {
+  isOrderSettled,
+  formatHoldCountdown,
+  DEFAULT_PLATFORM_FEE_PERCENT,
+  DEFAULT_WITHDRAWAL_ADMIN_FEE,
+  DEFAULT_MIN_WITHDRAWAL,
+} from '../services/walletService';
+
+export default function AdminDashboard({
+  session,
+  products,
+  creators,
+  platformSettings,
+  onSettingsUpdated,
+  onProductDeleted,
+  onProductVisibilityChanged,
+  onOpenPrivatePage,
+  onSelectCreator,
+}) {
+  const [activeTab, setActiveTab] = useState('orders');
+  const [allOrders, setAllOrders] = useState([]);
+  const [allWithdrawals, setAllWithdrawals] = useState([]);
+  const [loadingData, setLoadingData] = useState(true);
+
+  const [orderQuery, setOrderQuery] = useState('');
+  const [productQuery, setProductQuery] = useState('');
+  const [wdFilter, setWdFilter] = useState('all');
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const [wdNotes, setWdNotes] = useState({});
+
+  // Settings form states
+  const [siteName, setSiteName] = useState(platformSettings.siteName || 'belanja.cv');
+  const [announcementBanner, setAnnouncementBanner] = useState(
+    platformSettings.announcementBanner || ''
+  );
+  const [maintenanceMode, setMaintenanceMode] = useState(
+    Boolean(platformSettings.maintenanceMode)
+  );
+  const [platformFeePercent, setPlatformFeePercent] = useState(
+    String(platformSettings.platformFeePercent ?? DEFAULT_PLATFORM_FEE_PERCENT)
+  );
+  const [withdrawalAdminFee, setWithdrawalAdminFee] = useState(
+    String(platformSettings.withdrawalAdminFee ?? DEFAULT_WITHDRAWAL_ADMIN_FEE)
+  );
+  const [minWithdrawalAmount, setMinWithdrawalAmount] = useState(
+    String(platformSettings.minWithdrawalAmount ?? DEFAULT_MIN_WITHDRAWAL)
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSiteName(platformSettings.siteName || 'belanja.cv');
+    setAnnouncementBanner(platformSettings.announcementBanner || '');
+    setMaintenanceMode(Boolean(platformSettings.maintenanceMode));
+    setPlatformFeePercent(
+      String(platformSettings.platformFeePercent ?? DEFAULT_PLATFORM_FEE_PERCENT)
+    );
+    setWithdrawalAdminFee(
+      String(platformSettings.withdrawalAdminFee ?? DEFAULT_WITHDRAWAL_ADMIN_FEE)
+    );
+    setMinWithdrawalAmount(
+      String(platformSettings.minWithdrawalAmount ?? DEFAULT_MIN_WITHDRAWAL)
+    );
+  }, [platformSettings]);
+
+  const loadAdminData = useCallback(async () => {
+    setLoadingData(true);
+    setErrorMsg('');
+    try {
+      const data = await fetchAdminOperationsData();
+      setAllOrders(data.orders);
+      setAllWithdrawals(data.withdrawals);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal memuat data operasional Admin.');
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadAdminData();
+  }, [loadAdminData]);
+
+  // Kalkulasi statistik global platform
+  const totalGrossSales = allOrders.reduce((sum, o) => sum + o.amount, 0);
+  const totalOrderFeeEarned = allOrders.reduce(
+    (sum, o) => sum + o.platformFee,
+    0
+  );
+  const totalWithdrawalFeeEarned = allWithdrawals
+    .filter((w) => w.status === 'paid')
+    .reduce((sum, w) => sum + w.adminFee, 0);
+  const totalPlatformRevenue = totalOrderFeeEarned + totalWithdrawalFeeEarned;
+
+  const totalEscrowHeld = allOrders.reduce(
+    (sum, o) => (!isOrderSettled(o.availableAt) ? sum + o.netAmount : sum),
+    0
+  );
+
+  const pendingWithdrawals = allWithdrawals.filter((w) => w.status === 'pending');
+  const pendingNetTransferSum = pendingWithdrawals.reduce(
+    (sum, w) => sum + w.netTransferAmount,
+    0
+  );
+
+  const handleDeleteProduct = async (product) => {
+    if (busyId) return;
+    setBusyId(product.id);
+    setErrorMsg('');
+    try {
+      await adminDeleteProduct(product);
+      onProductDeleted(product.id);
+      setConfirmDeleteId(null);
+      setNotice(`Produk "${product.title}" (@${product.creatorUsername}) dihapus permanen.`);
+      setTimeout(() => setNotice(''), 4000);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal menghapus produk.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleProductVisibility = async (product) => {
+    if (busyId) return;
+    setBusyId(product.id);
+    setErrorMsg('');
+    try {
+      const nextVis = product.visibility === 'public' ? 'private' : 'public';
+      const confirmed = await adminSetProductVisibility(product.id, nextVis);
+      onProductVisibilityChanged(product.id, confirmed);
+      setNotice(
+        `Status "${product.title}" diubah menjadi ${
+          confirmed === 'public' ? 'Publik' : 'Private (Disembunyikan dari Beranda)'
+        }.`
+      );
+      setTimeout(() => setNotice(''), 4000);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal memperbarui visibilitas produk.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleProcessWithdrawal = async (withdrawalId, action) => {
+    if (busyId) return;
+    setBusyId(withdrawalId);
+    setErrorMsg('');
+    try {
+      const updated = await adminProcessWithdrawal({
+        withdrawalId,
+        action,
+        note: wdNotes[withdrawalId] || '',
+      });
+      setAllWithdrawals((prev) =>
+        prev.map((item) => (item.id === withdrawalId ? updated : item))
+      );
+      setNotice(
+        action === 'paid'
+          ? `Withdrawal ${withdrawalId} ditandai Selesai Ditransfer.`
+          : `Withdrawal ${withdrawalId} ditolak dan saldo dikembalikan ke penjual.`
+      );
+      setTimeout(() => setNotice(''), 4500);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal memproses withdrawal.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    if (savingSettings) return;
+    setSavingSettings(true);
+    setErrorMsg('');
+    try {
+      const updated = await updatePlatformSettings({
+        siteName,
+        announcementBanner,
+        maintenanceMode,
+        platformFeePercent,
+        withdrawalAdminFee,
+        minWithdrawalAmount,
+      });
+      onSettingsUpdated(updated);
+      setNotice('Pengaturan website & tarif monetisasi berhasil disimpan.');
+      setTimeout(() => setNotice(''), 4000);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal menyimpan pengaturan website.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const filteredOrders = allOrders.filter((ord) => {
+    const q = orderQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      ord.id.toLowerCase().includes(q) ||
+      ord.productTitle.toLowerCase().includes(q) ||
+      ord.creatorUsername.toLowerCase().includes(q) ||
+      ord.buyerEmail.toLowerCase().includes(q)
+    );
+  });
+
+  const filteredProducts = products.filter((prd) => {
+    const q = productQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      prd.title.toLowerCase().includes(q) ||
+      prd.creatorUsername.toLowerCase().includes(q) ||
+      prd.slug.toLowerCase().includes(q) ||
+      prd.category.toLowerCase().includes(q)
+    );
+  });
+
+  const filteredWithdrawals = allWithdrawals.filter((wd) => {
+    if (wdFilter === 'all') return true;
+    return wd.status === wdFilter;
+  });
+
+  return (
+    <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* Header Panel Admin */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800 pb-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[#E05A3A]">
+            <ShieldCheck className="w-4 h-4" />
+            <span>ADMINISTRATOR CONTROL PANEL</span>
+          </div>
+          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+            Manajemen Platform, Keuangan & Moderasi
+          </h1>
+          <p className="text-xs font-mono text-zinc-500">
+            Login Admin: {session?.user?.email} • Tarif Aktif:{' '}
+            {platformSettings.platformFeePercent}%/order +{' '}
+            {formatRupiah(platformSettings.withdrawalAdminFee)}/wd
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={loadAdminData}
+          disabled={loadingData}
+          className="px-3.5 py-2 text-xs font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-zinc-900 dark:hover:border-zinc-400 flex items-center gap-1.5 self-start sm:self-auto"
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`}
+          />
+          <span>Muat Ulang Data</span>
+        </button>
+      </div>
+
+      {/* 4 Kartu KPI Global */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-1">
+          <div className="text-[11px] font-mono text-zinc-500">
+            PENDAPATAN FEE PLATFORM
+          </div>
+          <div className="text-xl font-mono font-bold text-[#3D7A5A] dark:text-[#6CC094] tabular-nums">
+            {formatRupiah(totalPlatformRevenue)}
+          </div>
+          <div className="text-[11px] font-mono text-zinc-500">
+            Order {formatRupiah(totalOrderFeeEarned)} + WD{' '}
+            {formatRupiah(totalWithdrawalFeeEarned)}
+          </div>
+        </div>
+
+        <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-1">
+          <div className="text-[11px] font-mono text-zinc-500">
+            TOTAL OMZET KOTOR (GMV)
+          </div>
+          <div className="text-xl font-mono font-bold text-zinc-900 dark:text-zinc-100 tabular-nums">
+            {formatRupiah(totalGrossSales)}
+          </div>
+          <div className="text-[11px] font-mono text-zinc-500">
+            {allOrders.length} transaksi QRIS tercatat
+          </div>
+        </div>
+
+        <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-1">
+          <div className="text-[11px] font-mono text-zinc-500">
+            WAJIB TRANSFER WITHDRAWAL
+          </div>
+          <div className="text-xl font-mono font-bold text-[#E05A3A] tabular-nums">
+            {formatRupiah(pendingNetTransferSum)}
+          </div>
+          <div className="text-[11px] font-mono text-zinc-500">
+            {pendingWithdrawals.length} antrian (net setelah admin fee)
+          </div>
+        </div>
+
+        <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-1">
+          <div className="text-[11px] font-mono text-zinc-500">
+            ESCROW 36 JAM & KATALOG
+          </div>
+          <div className="text-xl font-mono font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+            {formatRupiah(totalEscrowHeld)}
+          </div>
+          <div className="text-[11px] font-mono text-zinc-500">
+            {products.length} produk • {creators.length} kreator
+          </div>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="p-3 border border-[#3D7A5A] bg-[#3D7A5A]/10 text-xs font-medium text-[#2D6247] dark:text-[#7BD4A6] flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-3 border border-[#E05A3A] bg-[#E05A3A]/10 text-xs font-medium text-[#E05A3A] flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {/* Navigasi Tab Admin */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('orders')}
+          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+            activeTab === 'orders'
+              ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+              : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+          }`}
+        >
+          <Receipt className="w-3.5 h-3.5" />
+          <span>Monitor Penjualan ({allOrders.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('products')}
+          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+            activeTab === 'products'
+              ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+              : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+          }`}
+        >
+          <Package className="w-3.5 h-3.5" />
+          <span>Moderasi Produk ({products.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('withdrawals')}
+          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+            activeTab === 'withdrawals'
+              ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+              : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+          }`}
+        >
+          <Wallet className="w-3.5 h-3.5" />
+          <span>Withdrawal ({pendingWithdrawals.length} pending)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('settings')}
+          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+            activeTab === 'settings'
+              ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+              : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+          }`}
+        >
+          <Sliders className="w-3.5 h-3.5" />
+          <span>Pengaturan & Tarif</span>
+        </button>
+      </div>
+
+      {/* TAB 1: MONITOR PENJUALAN */}
+      {activeTab === 'orders' && (
+        <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
+          <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span className="text-xs font-mono uppercase text-zinc-500">
+              Seluruh Transaksi QRIS Platform
+            </span>
+            <div className="relative w-full sm:w-72">
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={orderQuery}
+                onChange={(e) => setOrderQuery(e.target.value)}
+                placeholder="Cari invoice, produk, @seller, email..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+          </div>
+
+          {filteredOrders.length > 0 ? (
+            <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredOrders.map((ord) => {
+                const settled = isOrderSettled(ord.availableAt);
+                return (
+                  <div
+                    key={ord.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                          {ord.id}
+                        </span>
+                        <span className="text-zinc-400">•</span>
+                        <button
+                          type="button"
+                          onClick={() => onSelectCreator(ord.creatorUsername)}
+                          className="font-mono text-[#E05A3A] hover:underline"
+                        >
+                          @{ord.creatorUsername}
+                        </button>
+                        <span className="text-zinc-400">•</span>
+                        <span className="font-mono text-zinc-500">{ord.time}</span>
+                      </div>
+                      <div className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                        {ord.productTitle}
+                      </div>
+                      <div className="font-mono text-zinc-500">
+                        Pembeli: {ord.buyerEmail} • Hak Penjual:{' '}
+                        {formatRupiah(ord.netAmount)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                      {settled ? (
+                        <span className="px-2 py-0.5 text-[11px] font-mono border border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]">
+                          Escrow Selesai
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono border border-amber-600/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                          <Clock className="w-3 h-3" />
+                          <span>Ditahan ({formatHoldCountdown(ord.availableAt)})</span>
+                        </span>
+                      )}
+
+                      <div className="text-right font-mono">
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                          {formatRupiah(ord.amount)}
+                        </div>
+                        <div className="text-[11px] text-[#3D7A5A] dark:text-[#6CC094]">
+                          Fee +{formatRupiah(ord.platformFee)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-8 text-center text-xs text-zinc-500">
+              Tidak ada transaksi yang cocok dengan pencarian.
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 2: MODERASI & HAPUS PRODUK */}
+      {activeTab === 'products' && (
+        <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
+          <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span className="text-xs font-mono uppercase text-zinc-500">
+              Semua Produk Platform (Publik & Private Link)
+            </span>
+            <div className="relative w-full sm:w-72">
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={productQuery}
+                onChange={(e) => setProductQuery(e.target.value)}
+                placeholder="Cari judul produk, @seller, slug..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+          </div>
+
+          {filteredProducts.length > 0 ? (
+            <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredProducts.map((item) => {
+                const isConfirming = confirmDeleteId === item.id;
+                const isBusy = busyId === item.id;
+
+                return (
+                  <div key={item.id} className="p-4 flex flex-col gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {item.coverUrl && (
+                          <img
+                            src={item.coverUrl}
+                            alt={item.title}
+                            className="w-14 h-10 object-cover border border-zinc-200 dark:border-zinc-800 shrink-0"
+                          />
+                        )}
+                        <div className="space-y-1 min-w-0">
+                          <div className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">
+                            {item.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-zinc-500">
+                            <button
+                              type="button"
+                              onClick={() => onSelectCreator(item.creatorUsername)}
+                              className="text-[#E05A3A] hover:underline"
+                            >
+                              @{item.creatorUsername}
+                            </button>
+                            <span>•</span>
+                            <span>{formatRupiah(item.price)}</span>
+                            <span>•</span>
+                            <span>
+                              {item.format} ({item.fileSize})
+                            </span>
+                            <span>•</span>
+                            <span>{item.salesCount} terjual</span>
+                            <span>•</span>
+                            <button
+                              type="button"
+                              onClick={() => onOpenPrivatePage(item.slug)}
+                              className="inline-flex items-center gap-0.5 text-zinc-700 dark:text-zinc-300 hover:text-[#E05A3A] underline"
+                            >
+                              <span>/s/{item.slug}</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleProductVisibility(item)}
+                          disabled={isBusy}
+                          title="Ubah visibilitas produk"
+                          className={`px-2.5 py-1.5 text-xs font-mono border flex items-center gap-1.5 disabled:opacity-50 ${
+                            item.visibility === 'public'
+                              ? 'border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]'
+                              : 'border-amber-600/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {item.visibility === 'public' ? (
+                            <>
+                              <Globe className="w-3.5 h-3.5" />
+                              <span>Publik</span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Private</span>
+                            </>
+                          )}
+                        </button>
+
+                        {!isConfirming && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            className="px-2.5 py-1.5 text-xs font-mono border border-[#E05A3A]/50 text-[#E05A3A] hover:bg-[#E05A3A] hover:text-white transition-colors flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isConfirming && (
+                      <div className="p-2.5 border border-[#E05A3A] bg-[#E05A3A]/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-zinc-900 dark:text-zinc-100">
+                          Moderasi Admin: Hapus permanen produk & file milik @
+                          {item.creatorUsername}?
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={isBusy}
+                            className="px-2.5 py-1 font-mono border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(item)}
+                            disabled={isBusy}
+                            className="px-2.5 py-1 font-mono bg-[#E05A3A] text-white font-semibold disabled:opacity-50"
+                          >
+                            {isBusy ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-8 text-center text-xs text-zinc-500">
+              Tidak ada produk yang ditemukan.
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: MONITOR & PROSES WITHDRAWAL */}
+      {activeTab === 'withdrawals' && (
+        <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
+          <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-mono uppercase text-zinc-500">
+              Daftar Penarikan Dana Penjual
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: 'Semua' },
+                { id: 'pending', label: 'Menunggu Transfer' },
+                { id: 'paid', label: 'Selesai' },
+                { id: 'rejected', label: 'Ditolak' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setWdFilter(f.id)}
+                  className={`px-2.5 py-1 text-[11px] font-mono border ${
+                    wdFilter === f.id
+                      ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                      : 'border-zinc-300 dark:border-zinc-700 text-zinc-500'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredWithdrawals.length > 0 ? (
+            <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredWithdrawals.map((wd) => {
+                const isBusy = busyId === wd.id;
+
+                return (
+                  <div key={wd.id} className="p-4 space-y-3 text-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                            {wd.id}
+                          </span>
+                          <span className="text-zinc-400">•</span>
+                          <span className="font-mono text-[#E05A3A]">
+                            @{wd.creatorUsername}
+                          </span>
+                          <span className="text-zinc-400">•</span>
+                          <span className="font-mono text-zinc-500">{wd.time}</span>
+                        </div>
+                        <div className="font-medium text-zinc-900 dark:text-zinc-100">
+                          Tujuan: {wd.provider} — {wd.accountNumber} (a.n.{' '}
+                          {wd.accountName})
+                        </div>
+                        <div className="font-mono text-[11px] text-zinc-500">
+                          Potong Saldo: {formatRupiah(wd.amount)} • Admin Fee:{' '}
+                          {formatRupiah(wd.adminFee)}
+                        </div>
+                        {wd.note && (
+                          <div className="text-[11px] font-mono text-zinc-500">
+                            Catatan Admin: {wd.note}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 text-[11px] font-mono border ${
+                            wd.status === 'paid'
+                              ? 'border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]'
+                              : wd.status === 'rejected'
+                              ? 'border-[#E05A3A]/50 bg-[#E05A3A]/10 text-[#E05A3A]'
+                              : 'border-amber-600/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {wd.status === 'paid'
+                            ? 'Selesai Ditransfer'
+                            : wd.status === 'rejected'
+                            ? 'Ditolak'
+                            : 'Menunggu Transfer'}
+                        </span>
+
+                        <div className="text-right font-mono">
+                          <div className="text-[10px] text-zinc-500">
+                            TRANSFER BERSIH
+                          </div>
+                          <div className="text-base font-bold text-[#3D7A5A] dark:text-[#6CC094] tabular-nums">
+                            {formatRupiah(wd.netTransferAmount)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {wd.status === 'pending' && (
+                      <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          type="text"
+                          value={wdNotes[wd.id] || ''}
+                          onChange={(e) =>
+                            setWdNotes((prev) => ({
+                              ...prev,
+                              [wd.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Catatan / No. Referensi Transfer (opsional)..."
+                          className="flex-1 px-3 py-1.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                        />
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleProcessWithdrawal(wd.id, 'paid')}
+                            className="px-3 py-1.5 text-xs font-mono font-semibold bg-[#3D7A5A] hover:bg-[#316449] disabled:opacity-50 text-white flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Tandai Sudah Ditransfer</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleProcessWithdrawal(wd.id, 'rejected')
+                            }
+                            className="px-3 py-1.5 text-xs font-mono border border-[#E05A3A] text-[#E05A3A] hover:bg-[#E05A3A] hover:text-white disabled:opacity-50 flex items-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Tolak</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-8 text-center text-xs text-zinc-500">
+              Belum ada pengajuan penarikan dana pada filter ini.
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 4: PENGATURAN WEB & TARIF MONETISASI */}
+      {activeTab === 'settings' && (
+        <form
+          onSubmit={handleSaveSettings}
+          className="max-w-2xl p-5 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-5"
+        >
+          <div className="text-xs font-mono uppercase text-zinc-500">
+            Konfigurasi Umum Website & Monetisasi
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              Nama Platform / Website
+            </label>
+            <input
+              type="text"
+              required
+              value={siteName}
+              onChange={(e) => setSiteName(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Potongan Order (%)
+              </label>
+              <input
+                type="number"
+                required
+                min="0"
+                max="50"
+                step="0.5"
+                value={platformFeePercent}
+                onChange={(e) => setPlatformFeePercent(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Admin Withdrawal (IDR)
+              </label>
+              <input
+                type="number"
+                required
+                min="0"
+                step="500"
+                value={withdrawalAdminFee}
+                onChange={(e) => setWithdrawalAdminFee(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Minimal Tarik (IDR)
+              </label>
+              <input
+                type="number"
+                required
+                min="10000"
+                step="5000"
+                value={minWithdrawalAmount}
+                onChange={(e) => setMinWithdrawalAmount(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              Banner Pengumuman Global (Kosongkan untuk menyembunyikan)
+            </label>
+            <input
+              type="text"
+              value={announcementBanner}
+              onChange={(e) => setAnnouncementBanner(e.target.value)}
+              placeholder="Contoh: Pencairan saldo diproses setiap hari pukul 10.00 - 20.00 WIB."
+              className="w-full px-3 py-2 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+            />
+          </div>
+
+          <div className="p-3.5 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                Mode Maintenance (Jeda Pembelian Baru)
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Jika aktif, tombol beli QRIS untuk pengunjung dijeda sementara selama pemeliharaan sistem.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={maintenanceMode}
+              onChange={(e) => setMaintenanceMode(e.target.checked)}
+              className="w-4 h-4 accent-[#E05A3A]"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingSettings}
+            className="px-5 py-2.5 bg-[#E05A3A] hover:bg-[#c94b2d] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {savingSettings
+                ? 'Menyimpan...'
+                : 'Simpan Pengaturan & Tarif'}
+            </span>
+          </button>
+        </form>
+      )}
+    </main>
+  );
+}
