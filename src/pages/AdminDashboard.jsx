@@ -20,6 +20,8 @@ import {
   ShieldAlert,
   Users,
   FileText,
+  LockKeyhole,
+  Unlock,
 } from 'lucide-react';
 import { formatRupiah } from '../data/mockCatalog';
 import {
@@ -28,6 +30,7 @@ import {
   adminDeleteProduct,
   adminSetProductVisibility,
   adminProcessWithdrawal,
+  adminSetOrderDispute,
   updatePlatformSettings,
 } from '../services/adminService';
 import { downloadProductFile } from '../services/storageService';
@@ -57,6 +60,7 @@ export default function AdminDashboard({
   const [loadingData, setLoadingData] = useState(true);
 
   const [orderQuery, setOrderQuery] = useState('');
+  const [orderFilter, setOrderFilter] = useState('all'); // 'all' | 'disputed' | 'held' | 'settled'
   const [productQuery, setProductQuery] = useState('');
   const [modFilter, setModFilter] = useState('all'); // 'all' | 'pending_review' | 'approved' | 'rejected'
   const [wdFilter, setWdFilter] = useState('all');
@@ -65,6 +69,11 @@ export default function AdminDashboard({
   const [rejectingId, setRejectingId] = useState(null);
   const [rejectNotes, setRejectNotes] = useState({});
   const [modOverrides, setModOverrides] = useState({});
+
+  // State pembekuan dana & sengketa order
+  const [disputingOrderId, setDisputingOrderId] = useState(null);
+  const [disputeReasons, setDisputeReasons] = useState({});
+
   const [busyId, setBusyId] = useState(null);
   const [wdNotes, setWdNotes] = useState({});
 
@@ -151,9 +160,24 @@ export default function AdminDashboard({
     [effectiveProducts]
   );
 
-  // Kalkulasi statistik global platform
-  const totalGrossSales = allOrders.reduce((sum, o) => sum + o.amount, 0);
-  const totalOrderFeeEarned = allOrders.reduce(
+  // Kalkulasi statistik global platform (mengecualikan order refunded/disputed dari escrow normal)
+  const activeOrders = useMemo(
+    () => allOrders.filter((o) => (o.disputeStatus || 'none') !== 'refunded'),
+    [allOrders]
+  );
+
+  const disputedOrdersList = useMemo(
+    () => allOrders.filter((o) => (o.disputeStatus || 'none') === 'disputed'),
+    [allOrders]
+  );
+
+  const totalDisputedNetSum = disputedOrdersList.reduce(
+    (sum, o) => sum + Number(o.netAmount || 0),
+    0
+  );
+
+  const totalGrossSales = activeOrders.reduce((sum, o) => sum + o.amount, 0);
+  const totalOrderFeeEarned = activeOrders.reduce(
     (sum, o) => sum + o.platformFee,
     0
   );
@@ -162,10 +186,13 @@ export default function AdminDashboard({
     .reduce((sum, w) => sum + w.adminFee, 0);
   const totalPlatformRevenue = totalOrderFeeEarned + totalWithdrawalFeeEarned;
 
-  const totalEscrowHeld = allOrders.reduce(
-    (sum, o) => (!isOrderSettled(o.availableAt) ? sum + o.netAmount : sum),
-    0
-  );
+  const totalEscrowHeld = activeOrders.reduce((sum, o) => {
+    const isFrozen = (o.disputeStatus || 'none') === 'disputed';
+    if (!isFrozen && !isOrderSettled(o.availableAt)) {
+      return sum + o.netAmount;
+    }
+    return sum;
+  }, 0);
 
   const pendingWithdrawals = allWithdrawals.filter(
     (w) => w.status === 'pending'
@@ -186,9 +213,7 @@ export default function AdminDashboard({
           product.format || 'zip'
         ).toLowerCase()}`;
       await downloadProductFile(product.filePath, fallbackName);
-      setNotice(
-        `Mengunduh file "${fallbackName}" untuk pemeriksaan kurasi.`
-      );
+      setNotice(`Mengunduh file "${fallbackName}" untuk pemeriksaan kurasi.`);
       setTimeout(() => setNotice(''), 4000);
     } catch (err) {
       setErrorMsg(err.message || 'Gagal mengunduh file produk untuk kurasi.');
@@ -283,6 +308,52 @@ export default function AdminDashboard({
     }
   };
 
+  const handleOrderDisputeAction = async (order, nextStatus) => {
+    if (busyId) return;
+    const reason =
+      nextStatus === 'disputed'
+        ? (disputeReasons[order.id] || '').trim()
+        : order.disputeReason || 'Sengketa diselesaikan Admin';
+
+    if (nextStatus === 'disputed' && !reason) {
+      setErrorMsg(
+        'Tuliskan alasan pembekuan dana sengketa terlebih dahulu.'
+      );
+      return;
+    }
+
+    setBusyId(`ord-${order.id}`);
+    setErrorMsg('');
+    try {
+      const updated = await adminSetOrderDispute({
+        orderId: order.id,
+        disputeStatus: nextStatus,
+        reason,
+      });
+
+      setAllOrders((prev) =>
+        prev.map((item) => (item.id === order.id ? updated : item))
+      );
+
+      if (nextStatus === 'disputed') {
+        setDisputingOrderId(null);
+      }
+
+      const statusTextMap = {
+        disputed: `Dana transaksi ${order.id} dibekukan untuk pemeriksaan sengketa.`,
+        resolved_released: `Pembekuan ${order.id} dilepas dan dana dikembalikan ke jalur cair penjual.`,
+        refunded: `Transaksi ${order.id} ditandai sebagai Refund Pembeli.`,
+      };
+
+      setNotice(statusTextMap[nextStatus] || 'Status sengketa diperbarui.');
+      setTimeout(() => setNotice(''), 4500);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal memperbarui status sengketa order.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleProcessWithdrawal = async (withdrawalId, action) => {
     if (busyId) return;
     setBusyId(withdrawalId);
@@ -340,10 +411,19 @@ export default function AdminDashboard({
     const creatorOrders = allOrders.filter(
       (o) => o.creatorUsername === creatorUsername
     );
-    const settledOrders = creatorOrders.filter((o) =>
-      isOrderSettled(o.availableAt)
+    const frozenOrders = creatorOrders.filter((o) =>
+      ['disputed', 'refunded'].includes(o.disputeStatus || 'none')
+    );
+    const settledOrders = creatorOrders.filter(
+      (o) =>
+        isOrderSettled(o.availableAt) &&
+        !['disputed', 'refunded'].includes(o.disputeStatus || 'none')
     );
     const settledNetTotal = settledOrders.reduce(
+      (sum, o) => sum + o.netAmount,
+      0
+    );
+    const frozenNetTotal = frozenOrders.reduce(
       (sum, o) => sum + o.netAmount,
       0
     );
@@ -363,22 +443,43 @@ export default function AdminDashboard({
       totalOrders: creatorOrders.length,
       settledCount: settledOrders.length,
       settledNetTotal,
+      frozenCount: frozenOrders.length,
+      frozenNetTotal,
       uniqueBuyers,
       repeatBuyers,
       recentOrders: creatorOrders.slice(0, 3),
     };
   };
 
-  const filteredOrders = allOrders.filter((ord) => {
+  const filteredOrders = useMemo(() => {
     const q = orderQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      ord.id.toLowerCase().includes(q) ||
-      ord.productTitle.toLowerCase().includes(q) ||
-      ord.creatorUsername.toLowerCase().includes(q) ||
-      ord.buyerEmail.toLowerCase().includes(q)
-    );
-  });
+    return allOrders.filter((ord) => {
+      const dStatus = ord.disputeStatus || 'none';
+      const settled = isOrderSettled(ord.availableAt);
+
+      if (orderFilter === 'disputed' && dStatus !== 'disputed') return false;
+      if (
+        orderFilter === 'held' &&
+        (settled || ['disputed', 'refunded'].includes(dStatus))
+      ) {
+        return false;
+      }
+      if (
+        orderFilter === 'settled' &&
+        (!settled || ['disputed', 'refunded'].includes(dStatus))
+      ) {
+        return false;
+      }
+
+      if (!q) return true;
+      return (
+        ord.id.toLowerCase().includes(q) ||
+        ord.productTitle.toLowerCase().includes(q) ||
+        ord.creatorUsername.toLowerCase().includes(q) ||
+        ord.buyerEmail.toLowerCase().includes(q)
+      );
+    });
+  }, [allOrders, orderQuery, orderFilter]);
 
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
@@ -469,7 +570,7 @@ export default function AdminDashboard({
             {formatRupiah(totalGrossSales)}
           </div>
           <div className="text-[11px] font-mono text-zinc-500">
-            {allOrders.length} transaksi QRIS tercatat
+            {activeOrders.length} transaksi aktif tercatat
           </div>
         </div>
 
@@ -487,13 +588,17 @@ export default function AdminDashboard({
 
         <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-1">
           <div className="text-[11px] font-mono text-zinc-500">
-            ESCROW 36 JAM & KURASI
+            ESCROW & DANA SENGKETA
           </div>
           <div className="text-xl font-mono font-bold text-amber-600 dark:text-amber-400 tabular-nums">
             {formatRupiah(totalEscrowHeld)}
           </div>
           <div className="text-[11px] font-mono text-zinc-500">
-            {pendingReviewCount} produk tunggu kurasi • {creators.length} kreator
+            {disputedOrdersList.length > 0
+              ? `${disputedOrdersList.length} sengketa dibekukan (${formatRupiah(
+                  totalDisputedNetSum
+                )})`
+              : `${pendingReviewCount} produk kurasi • ${creators.length} kreator`}
           </div>
         </div>
       </div>
@@ -540,7 +645,12 @@ export default function AdminDashboard({
           }`}
         >
           <Receipt className="w-3.5 h-3.5 shrink-0" />
-          <span>Monitor Penjualan ({allOrders.length})</span>
+          <span>
+            Monitor Penjualan ({allOrders.length})
+            {disputedOrdersList.length > 0
+              ? ` • ${disputedOrdersList.length} Sengketa`
+              : ''}
+          </span>
         </button>
 
         <button
@@ -899,22 +1009,50 @@ export default function AdminDashboard({
         </section>
       )}
 
-      {/* TAB 2: MONITOR PENJUALAN */}
+      {/* TAB 2: MONITOR PENJUALAN & PEMBEKUAN SENGKETA */}
       {activeTab === 'orders' && (
         <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
-          <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span className="text-xs font-mono uppercase text-zinc-500">
-              Seluruh Transaksi QRIS Platform
-            </span>
-            <div className="relative w-full sm:w-72">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={orderQuery}
-                onChange={(e) => setOrderQuery(e.target.value)}
-                placeholder="Cari invoice, produk, @seller, email..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
-              />
+          <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs font-mono uppercase text-zinc-500">
+                Seluruh Transaksi QRIS & Kontrol Sengketa
+              </span>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={orderQuery}
+                  onChange={(e) => setOrderQuery(e.target.value)}
+                  placeholder="Cari invoice, produk, @seller, email..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+            </div>
+
+            {/* Filter Status Transaksi */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: `Semua (${allOrders.length})` },
+                {
+                  id: 'disputed',
+                  label: `Sengketa Dibekukan (${disputedOrdersList.length})`,
+                },
+                { id: 'held', label: 'Ditahan 36 Jam' },
+                { id: 'settled', label: 'Escrow Selesai' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setOrderFilter(f.id)}
+                  className={`px-2.5 py-1 text-[11px] font-mono border ${
+                    orderFilter === f.id
+                      ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                      : 'border-zinc-300 dark:border-zinc-700 text-zinc-500'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -922,68 +1060,179 @@ export default function AdminDashboard({
             <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
               {filteredOrders.map((ord) => {
                 const settled = isOrderSettled(ord.availableAt);
+                const dStatus = ord.disputeStatus || 'none';
+                const isFrozen = dStatus === 'disputed';
+                const isRefunded = dStatus === 'refunded';
+                const isDisputing = disputingOrderId === ord.id;
+                const isOrderBusy = busyId === `ord-${ord.id}`;
+
                 return (
                   <div
                     key={ord.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                    className={`p-4 space-y-2.5 text-xs ${
+                      isFrozen ? 'bg-[#E05A3A]/[0.05]' : ''
+                    }`}
                   >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
-                          {ord.id}
-                        </span>
-                        <span className="text-zinc-400">•</span>
-                        <button
-                          type="button"
-                          onClick={() => onSelectCreator(ord.creatorUsername)}
-                          className="font-mono text-[#E05A3A] hover:underline"
-                        >
-                          @{ord.creatorUsername}
-                        </button>
-                        <span className="text-zinc-400">•</span>
-                        <span className="font-mono text-zinc-500">
-                          {ord.time}
-                        </span>
-                      </div>
-                      <div className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
-                        {ord.productTitle}
-                      </div>
-                      <div className="font-mono text-zinc-500">
-                        Pembeli: {ord.buyerEmail} • Hak Penjual:{' '}
-                        {formatRupiah(ord.netAmount)}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                      {settled ? (
-                        <span className="px-2 py-0.5 text-[11px] font-mono border border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]">
-                          Escrow Selesai
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono border border-amber-600/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">
-                          <Clock className="w-3 h-3" />
-                          <span>
-                            Ditahan ({formatHoldCountdown(ord.availableAt)})
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                            {ord.id}
                           </span>
-                        </span>
-                      )}
-
-                      <div className="text-right font-mono">
-                        <div className="font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
-                          {formatRupiah(ord.amount)}
+                          <span className="text-zinc-400">•</span>
+                          <button
+                            type="button"
+                            onClick={() => onSelectCreator(ord.creatorUsername)}
+                            className="font-mono text-[#E05A3A] hover:underline"
+                          >
+                            @{ord.creatorUsername}
+                          </button>
+                          <span className="text-zinc-400">•</span>
+                          <span className="font-mono text-zinc-500">
+                            {ord.time}
+                          </span>
                         </div>
-                        <div className="text-[11px] text-[#3D7A5A] dark:text-[#6CC094]">
-                          Fee +{formatRupiah(ord.platformFee)}
+                        <div className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                          {ord.productTitle}
+                        </div>
+                        <div className="font-mono text-zinc-500">
+                          Pembeli: {ord.buyerEmail} • Hak Penjual:{' '}
+                          {formatRupiah(ord.netAmount)}
+                        </div>
+                        {ord.disputeReason && (
+                          <div className="font-mono text-[11px] text-[#E05A3A]">
+                            Catatan Sengketa: {ord.disputeReason}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 shrink-0">
+                        {/* Lencana Status Dana */}
+                        {isFrozen ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold border border-[#E05A3A]/70 bg-[#E05A3A]/15 text-[#E05A3A]">
+                            <LockKeyhole className="w-3 h-3" />
+                            <span>DANA DIBEKUKAN</span>
+                          </span>
+                        ) : isRefunded ? (
+                          <span className="px-2 py-0.5 text-[11px] font-mono border border-zinc-400 bg-zinc-500/10 text-zinc-600 dark:text-zinc-300">
+                            Direfund ke Pembeli
+                          </span>
+                        ) : settled ? (
+                          <span className="px-2 py-0.5 text-[11px] font-mono border border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]">
+                            Escrow Selesai
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono border border-amber-600/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                            <Clock className="w-3 h-3" />
+                            <span>
+                              Ditahan ({formatHoldCountdown(ord.availableAt)})
+                            </span>
+                          </span>
+                        )}
+
+                        {/* Tombol Kontrol Sengketa */}
+                        {!isFrozen && !isRefunded && !isDisputing && (
+                          <button
+                            type="button"
+                            disabled={isOrderBusy}
+                            onClick={() => {
+                              setDisputingOrderId(ord.id);
+                              setDisputeReasons((prev) => ({
+                                ...prev,
+                                [ord.id]: prev[ord.id] || '',
+                              }));
+                            }}
+                            className="px-2.5 py-1 text-[11px] font-mono border border-[#E05A3A]/60 text-[#E05A3A] hover:bg-[#E05A3A] hover:text-white flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <LockKeyhole className="w-3 h-3" />
+                            <span>Bekukan Dana</span>
+                          </button>
+                        )}
+
+                        {isFrozen && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isOrderBusy}
+                              onClick={() =>
+                                handleOrderDisputeAction(
+                                  ord,
+                                  'resolved_released'
+                                )
+                              }
+                              className="px-2.5 py-1 text-[11px] font-mono bg-[#3D7A5A] hover:bg-[#316449] text-white flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Unlock className="w-3 h-3" />
+                              <span>Lepas Beku</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isOrderBusy}
+                              onClick={() =>
+                                handleOrderDisputeAction(ord, 'refunded')
+                              }
+                              className="px-2.5 py-1 text-[11px] font-mono border border-zinc-400 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-50"
+                            >
+                              Tandai Refund
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="text-right font-mono pl-1">
+                          <div className="font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                            {formatRupiah(ord.amount)}
+                          </div>
+                          <div className="text-[11px] text-[#3D7A5A] dark:text-[#6CC094]">
+                            Fee +{formatRupiah(ord.platformFee)}
+                          </div>
                         </div>
                       </div>
                     </div>
+
+                    {/* Panel Input Alasan Pembekuan Sengketa */}
+                    {isDisputing && (
+                      <div className="p-3 border border-[#E05A3A]/60 bg-[#E05A3A]/10 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          type="text"
+                          value={disputeReasons[ord.id] || ''}
+                          onChange={(e) =>
+                            setDisputeReasons((prev) => ({
+                              ...prev,
+                              [ord.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Alasan pembekuan dana (contoh: Komplain file rusak dari pembeli via WA)..."
+                          className="flex-1 px-3 py-1.5 text-xs bg-white dark:bg-[#111114] border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setDisputingOrderId(null)}
+                            disabled={isOrderBusy}
+                            className="px-2.5 py-1.5 font-mono border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderDisputeAction(ord, 'disputed')
+                            }
+                            disabled={isOrderBusy}
+                            className="px-3 py-1.5 font-mono bg-[#E05A3A] hover:bg-[#c94b2d] text-white font-semibold disabled:opacity-50"
+                          >
+                            {isOrderBusy ? 'Membekukan...' : 'Konfirmasi Bekukan'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           ) : (
             <div className="p-8 text-center text-xs text-zinc-500">
-              Tidak ada transaksi yang cocok dengan pencarian.
+              Tidak ada transaksi yang cocok dengan filter ini.
             </div>
           )}
         </section>
@@ -1092,12 +1341,20 @@ export default function AdminDashboard({
                           <Users className="w-3.5 h-3.5 text-[#E05A3A]" />
                           <span>
                             Audit Sumber Dana: {audit.settledCount}/
-                            {audit.totalOrders} order lolos 36 jam (
+                            {audit.totalOrders} order bersih lolos 36 jam (
                             {formatRupiah(audit.settledNetTotal)})
                           </span>
                         </span>
                         <span>Pembeli Unik: {audit.uniqueBuyers} email</span>
                       </div>
+
+                      {audit.frozenCount > 0 && (
+                        <div className="text-[#E05A3A] font-semibold">
+                          Peringatan — Kreator memiliki {audit.frozenCount}{' '}
+                          transaksi sengketa/refund senilai{' '}
+                          {formatRupiah(audit.frozenNetTotal)}!
+                        </div>
+                      )}
 
                       {audit.repeatBuyers.length > 0 && (
                         <div className="text-amber-700 dark:text-amber-300">
