@@ -49,6 +49,14 @@ export function mapWithdrawalFromDb(row) {
   };
 }
 
+export function isOrderDisputed(order) {
+  return (order?.disputeStatus || 'none') === 'disputed';
+}
+
+export function isOrderRefunded(order) {
+  return (order?.disputeStatus || 'none') === 'refunded';
+}
+
 export function isOrderSettled(availableAtIso, nowMs = Date.now()) {
   if (!availableAtIso) return true;
   return nowMs >= new Date(availableAtIso).getTime();
@@ -79,10 +87,17 @@ export function formatUnlockDate(availableAtIso) {
   }).format(new Date(availableAtIso));
 }
 
-export function calculateWalletSummary(orders = [], withdrawals = [], nowMs = Date.now()) {
+export function calculateWalletSummary(
+  orders = [],
+  withdrawals = [],
+  nowMs = Date.now()
+) {
   let settledNetEarned = 0;
   let heldNetBalance = 0;
   let heldCount = 0;
+  let frozenAmount = 0;
+  let frozenCount = 0;
+  let refundedAmount = 0;
   let totalGrossEarned = 0;
   let totalPlatformFee = 0;
 
@@ -94,8 +109,21 @@ export function calculateWalletSummary(orders = [], withdrawals = [], nowMs = Da
         ? Number(ord.netAmount)
         : Math.max(0, gross - fee);
 
+    const dStatus = ord.disputeStatus || 'none';
+
+    if (dStatus === 'refunded') {
+      refundedAmount += net;
+      continue;
+    }
+
     totalGrossEarned += gross;
     totalPlatformFee += fee;
+
+    if (dStatus === 'disputed') {
+      frozenAmount += net;
+      frozenCount += 1;
+      continue;
+    }
 
     if (isOrderSettled(ord.availableAt, nowMs)) {
       settledNetEarned += net;
@@ -127,6 +155,11 @@ export function calculateWalletSummary(orders = [], withdrawals = [], nowMs = Da
     availableBalance,
     heldBalance: heldNetBalance,
     heldCount,
+    frozenAmount,
+    frozenBalance: frozenAmount,
+    frozenCount,
+    refundedAmount,
+    disputeAdjusted: true,
     totalGrossEarned,
     totalPlatformFee,
     totalNetEarned,
