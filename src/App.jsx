@@ -25,6 +25,7 @@ import {
   fetchPlatformSettings,
 } from './services/adminService';
 import Navbar from './components/Navbar';
+import Footer from './components/Footer';
 import HomeExplore from './pages/HomeExplore';
 import CreatorStorefront from './pages/CreatorStorefront';
 import PrivateLinkPage from './pages/PrivateLinkPage';
@@ -380,7 +381,7 @@ export default function App() {
       ((route.name === 'studio' || route.name === 'admin') && !session));
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F6F4EF] dark:bg-[#0D0D0F] text-zinc-900 dark:text-zinc-100 transition-colors">
+    <div className="min-h-screen w-full overflow-x-hidden flex flex-col bg-[#F6F4EF] dark:bg-[#0D0D0F] text-zinc-900 dark:text-zinc-100 transition-colors">
       <Navbar
         route={route}
         navigate={navigate}
@@ -426,116 +427,123 @@ export default function App() {
         </div>
       </div>
 
-      {route.name === 'home' && (
-        <HomeExplore
-          products={products}
-          creators={creators}
-          onSelectCreator={(username) =>
-            navigate({ name: 'creator', username })
-          }
-          onOpenPrivatePage={(slug) => navigate({ name: 'private', slug })}
-          onBuy={handleStartBuy}
-        />
-      )}
-
-      {route.name === 'creator' && (
-        <CreatorStorefront
-          creator={activeCreator}
-          creators={creators}
-          products={products}
-          onSelectCreator={(username) =>
-            navigate({ name: 'creator', username })
-          }
-          onOpenPrivatePage={(slug) => navigate({ name: 'private', slug })}
-          onBackHome={() => navigate({ name: 'home' })}
-          onBuy={handleStartBuy}
-        />
-      )}
-
-      {route.name === 'private' && (
-        <PrivateLinkPage
-          product={activePrivateProduct}
-          creator={activePrivateCreator}
-          isLoading={dbSource === 'loading'}
-          onSelectCreator={(username) =>
-            navigate({ name: 'creator', username })
-          }
-          onBackHome={() => navigate({ name: 'home' })}
-          onBuy={handleStartBuy}
-        />
-      )}
-
-      {showAuthScreen && (
-        <AuthPage
-          onAuthSuccess={handleAuthSuccess}
-          onBackHome={() => navigate({ name: 'home' })}
-        />
-      )}
-
-      {!authLoading && route.name === 'studio' && session && (
-        <CreatorStudio
-          session={session}
-          currentCreator={currentCreator}
-          onCreatorCreated={(created) => {
-            setCurrentCreator(created);
-            setCreators((prev) => [created, ...prev]);
-          }}
-          products={products}
-          orders={orders}
-          withdrawals={withdrawals}
-          platformSettings={platformSettings}
-          onWithdrawalCreated={handleWithdrawalCreated}
-          onAddProduct={handleAddProduct}
-          onUpdateProduct={handleUpdateProduct}
-          onDeleteProduct={handleDeleteProduct}
-          onToggleVisibility={handleToggleVisibility}
-          onOpenPrivatePage={(slug) => navigate({ name: 'private', slug })}
-          onSelectCreator={(username) =>
-            navigate({ name: 'creator', username })
-          }
-        />
-      )}
-
-      {!authLoading && route.name === 'admin' && session && (
-        isAdmin ? (
-          <AdminDashboard
-            session={session}
+      <div className="flex-1">
+        {route.name === 'home' && (
+          <HomeExplore
             products={products}
             creators={creators}
+            onSelectCreator={(username) =>
+              navigate({ name: 'creator', username })
+            }
+            onOpenPrivatePage={(slug) => navigate({ name: 'private', slug })}
+            onBuy={handleStartBuy}
+          />
+        )}
+
+        {route.name === 'creator' && (
+          <CreatorStorefront
+            creator={activeCreator}
+            creators={creators}
+            products={products}
+            onSelectCreator={(username) =>
+              navigate({ name: 'creator', username })
+            }
+            onOpenPrivatePage={(slug) => navigate({ name: 'private', slug })}
+            onBackHome={() => navigate({ name: 'home' })}
+            onBuy={handleStartBuy}
+          />
+        )}
+
+        {route.name === 'private' && (
+          <PrivateLinkPage
+            product={activePrivateProduct}
+            creator={activePrivateCreator}
+            isLoading={dbSource === 'loading'}
+            onSelectCreator={(username) =>
+              navigate({ name: 'creator', username })
+            }
+            onBackHome={() => navigate({ name: 'home' })}
+            onBuy={handleStartBuy}
+          />
+        )}
+
+        {showAuthScreen && (
+          <AuthPage
+            onAuthSuccess={handleAuthSuccess}
+            onBackHome={() => navigate({ name: 'home' })}
+          />
+        )}
+
+        {!authLoading && route.name === 'studio' && session && (
+          <CreatorStudio
+            session={session}
+            currentCreator={currentCreator}
+            onCreatorCreated={(created) => {
+              setCurrentCreator(created);
+              setCreators((prev) => [created, ...prev]);
+            }}
+            products={products}
+            orders={orders}
+            withdrawals={withdrawals}
             platformSettings={platformSettings}
-            onSettingsUpdated={setPlatformSettings}
-            onProductDeleted={(deletedId) =>
-              setProducts((prev) => prev.filter((p) => p.id !== deletedId))
-            }
-            onProductVisibilityChanged={(productId, nextVisibility) =>
-              setProducts((prev) =>
-                prev.map((p) =>
-                  p.id === productId ? { ...p, visibility: nextVisibility } : p
-                )
-              )
-            }
+            onWithdrawalCreated={handleWithdrawalCreated}
+            onAddProduct={handleAddProduct}
+            onUpdateProduct={handleUpdateProduct}
+            onDeleteProduct={handleDeleteProduct}
+            onToggleVisibility={handleToggleVisibility}
             onOpenPrivatePage={(slug) => navigate({ name: 'private', slug })}
             onSelectCreator={(username) =>
               navigate({ name: 'creator', username })
             }
           />
-        ) : (
-          <main className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
-            <h1 className="text-base font-bold text-[#E05A3A]">
-              Akses Ditolak (Khusus Administrator)
-            </h1>
-            <p className="text-xs text-zinc-500">
-              Akun {session.user.email} tidak terdaftar dalam daftar Administrator platform.
-            </p>
-            <button
-              onClick={() => navigate({ name: 'home' })}
-              className="px-4 py-2 text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-            >
-              Kembali ke Beranda
-            </button>
-          </main>
-        )
-      )}
+        )}
+
+        {!authLoading &&
+          route.name === 'admin' &&
+          session &&
+          (isAdmin ? (
+            <AdminDashboard
+              session={session}
+              products={products}
+              creators={creators}
+              platformSettings={platformSettings}
+              onSettingsUpdated={setPlatformSettings}
+              onProductDeleted={(deletedId) =>
+                setProducts((prev) => prev.filter((p) => p.id !== deletedId))
+              }
+              onProductVisibilityChanged={(productId, nextVisibility) =>
+                setProducts((prev) =>
+                  prev.map((p) =>
+                    p.id === productId
+                      ? { ...p, visibility: nextVisibility }
+                      : p
+                  )
+                )
+              }
+              onOpenPrivatePage={(slug) => navigate({ name: 'private', slug })}
+              onSelectCreator={(username) =>
+                navigate({ name: 'creator', username })
+              }
+            />
+          ) : (
+            <main className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
+              <h1 className="text-base font-bold text-[#E05A3A]">
+                Akses Ditolak (Khusus Administrator)
+              </h1>
+              <p className="text-xs text-zinc-500">
+                Akun {session.user.email} tidak terdaftar dalam daftar Administrator platform.
+              </p>
+              <button
+                onClick={() => navigate({ name: 'home' })}
+                className="px-4 py-2 text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+              >
+                Kembali ke Beranda
+              </button>
+            </main>
+          ))}
+      </div>
+
+      <Footer platformSettings={platformSettings} />
 
       <CheckoutDrawer
         product={checkoutProduct}

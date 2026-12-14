@@ -15,7 +15,32 @@ export const DEFAULT_PLATFORM_SETTINGS = {
   platformFeePercent: DEFAULT_PLATFORM_FEE_PERCENT,
   withdrawalAdminFee: DEFAULT_WITHDRAWAL_ADMIN_FEE,
   minWithdrawalAmount: DEFAULT_MIN_WITHDRAWAL,
+  supportEmail: 'support@belanja.cv',
+  supportWhatsapp: '6281234567890',
 };
+
+function mapSettingsFromDb(data) {
+  if (!data) return DEFAULT_PLATFORM_SETTINGS;
+
+  return {
+    siteName: data.site_name || DEFAULT_PLATFORM_SETTINGS.siteName,
+    announcementBanner: data.announcement_banner || '',
+    maintenanceMode: Boolean(data.maintenance_mode),
+    platformFeePercent: Number(
+      data.platform_fee_percent ?? DEFAULT_PLATFORM_FEE_PERCENT
+    ),
+    withdrawalAdminFee: Number(
+      data.withdrawal_admin_fee ?? DEFAULT_WITHDRAWAL_ADMIN_FEE
+    ),
+    minWithdrawalAmount: Number(
+      data.min_withdrawal_amount ?? DEFAULT_MIN_WITHDRAWAL
+    ),
+    supportEmail:
+      data.support_email || DEFAULT_PLATFORM_SETTINGS.supportEmail,
+    supportWhatsapp:
+      data.support_whatsapp || DEFAULT_PLATFORM_SETTINGS.supportWhatsapp,
+  };
+}
 
 export async function checkIsAdmin(userId) {
   if (!userId || !isSupabaseConfigured || !supabase) {
@@ -50,20 +75,7 @@ export async function fetchPlatformSettings() {
     return DEFAULT_PLATFORM_SETTINGS;
   }
 
-  return {
-    siteName: data.site_name || 'belanja.cv',
-    announcementBanner: data.announcement_banner || '',
-    maintenanceMode: Boolean(data.maintenance_mode),
-    platformFeePercent: Number(
-      data.platform_fee_percent ?? DEFAULT_PLATFORM_FEE_PERCENT
-    ),
-    withdrawalAdminFee: Number(
-      data.withdrawal_admin_fee ?? DEFAULT_WITHDRAWAL_ADMIN_FEE
-    ),
-    minWithdrawalAmount: Number(
-      data.min_withdrawal_amount ?? DEFAULT_MIN_WITHDRAWAL
-    ),
-  };
+  return mapSettingsFromDb(data);
 }
 
 export async function updatePlatformSettings(nextSettings) {
@@ -81,10 +93,21 @@ export async function updatePlatformSettings(nextSettings) {
   );
   const minWithdrawal = Math.max(
     10000,
-    Math.floor(Number(nextSettings.minWithdrawalAmount) || 50000)
+    Math.floor(
+      Number(nextSettings.minWithdrawalAmount) || DEFAULT_MIN_WITHDRAWAL
+    )
   );
 
-  const payload = {
+  const cleanSupportEmail = (
+    nextSettings.supportEmail || DEFAULT_PLATFORM_SETTINGS.supportEmail
+  ).trim();
+  const cleanSupportWhatsapp = String(
+    nextSettings.supportWhatsapp || DEFAULT_PLATFORM_SETTINGS.supportWhatsapp
+  )
+    .replace(/[^0-9]/g, '')
+    .trim();
+
+  const basePayload = {
     id: 1,
     site_name: (nextSettings.siteName || 'belanja.cv').trim(),
     announcement_banner: (nextSettings.announcementBanner || '').trim(),
@@ -95,22 +118,41 @@ export async function updatePlatformSettings(nextSettings) {
     updated_at: new Date().toISOString(),
   };
 
-  const { data, error } = await supabase
+  const fullPayload = {
+    ...basePayload,
+    support_email: cleanSupportEmail,
+    support_whatsapp: cleanSupportWhatsapp,
+  };
+
+  let { data, error } = await supabase
     .from('platform_settings')
-    .upsert(payload)
+    .upsert(fullPayload)
     .select()
     .single();
 
+  // Fallback aman jika kolom support_email / support_whatsapp belum ditambahkan di tabel
+  if (
+    error &&
+    /support_email|support_whatsapp/i.test(error.message || '')
+  ) {
+    const retry = await supabase
+      .from('platform_settings')
+      .upsert(basePayload)
+      .select()
+      .single();
+
+    if (retry.error) throw retry.error;
+
+    return {
+      ...mapSettingsFromDb(retry.data),
+      supportEmail: cleanSupportEmail,
+      supportWhatsapp: cleanSupportWhatsapp,
+    };
+  }
+
   if (error) throw error;
 
-  return {
-    siteName: data.site_name,
-    announcementBanner: data.announcement_banner || '',
-    maintenanceMode: Boolean(data.maintenance_mode),
-    platformFeePercent: Number(data.platform_fee_percent),
-    withdrawalAdminFee: Number(data.withdrawal_admin_fee),
-    minWithdrawalAmount: Number(data.min_withdrawal_amount),
-  };
+  return mapSettingsFromDb(data);
 }
 
 export async function fetchAdminOperationsData() {
