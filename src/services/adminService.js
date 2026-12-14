@@ -181,6 +181,46 @@ export async function fetchAdminOperationsData() {
   };
 }
 
+/**
+ * Membekukan / menyelesaikan status sengketa pada transaksi tertentu
+ */
+export async function adminSetOrderDispute({
+  orderId,
+  disputeStatus, // 'disputed' | 'resolved_released' | 'refunded' | 'none'
+  reason = '',
+}) {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase belum terhubung.');
+  }
+
+  const allowed = ['disputed', 'resolved_released', 'refunded', 'none'];
+  if (!allowed.includes(disputeStatus)) {
+    throw new Error('Status sengketa tidak valid.');
+  }
+
+  const cleanReason = String(reason || '').trim();
+  if (disputeStatus === 'disputed' && !cleanReason) {
+    throw new Error('Tuliskan alasan pembekuan transaksi terlebih dahulu.');
+  }
+
+  const payload = {
+    dispute_status: disputeStatus,
+    dispute_reason: disputeStatus === 'none' ? '' : cleanReason,
+    disputed_at:
+      disputeStatus === 'disputed' ? new Date().toISOString() : null,
+  };
+
+  const { data, error } = await supabase
+    .from('orders')
+    .update(payload)
+    .eq('id', orderId)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return mapOrderFromDb(data);
+}
+
 export async function adminModerateProduct({
   productId,
   status, // 'approved' | 'rejected' | 'pending_review'

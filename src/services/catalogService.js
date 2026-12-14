@@ -180,8 +180,14 @@ export async function updateProductInDb(productId, updates) {
     payload.license_accepted = Boolean(updates.licenseAccepted);
   }
 
-  // Trigger PostgreSQL otomatis mengembalikan moderation_status ke 'pending_review'
-  // jika file_path, price, title, category, atau cover_url mengalami perubahan.
+  if (updates.moderationStatus !== undefined) {
+    payload.moderation_status = updates.moderationStatus;
+  }
+
+  if (updates.moderationNote !== undefined) {
+    payload.moderation_note = updates.moderationNote;
+  }
+
   const { data, error } = await supabase
     .from('products')
     .update(payload)

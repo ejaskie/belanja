@@ -8,17 +8,27 @@ import {
   ShieldCheck,
   AlertCircle,
   Loader2,
+  Copy,
+  Check,
+  Receipt,
 } from 'lucide-react';
 import { formatRupiah } from '../data/mockCatalog';
-import { downloadProductFile } from '../services/storageService';
+import { verifyAndDownloadPurchasedFile } from '../services/storageService';
 
 export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
+  const [mode, setMode] = useState('buy'); // 'buy' | 'claim'
   const [buyerEmail, setBuyerEmail] = useState('');
   const [step, setStep] = useState('qris'); // 'qris' | 'paid'
   const [processing, setProcessing] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [copiedInv, setCopiedInv] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState(null);
+
+  // State klaim ulang unduhan via Invoice + Email
+  const [claimInvoice, setClaimInvoice] = useState('');
+  const [claimEmail, setClaimEmail] = useState('');
+  const [claimSuccess, setClaimSuccess] = useState('');
 
   if (!product) return null;
 
@@ -59,27 +69,60 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
   };
 
   const handleDownload = async () => {
-    if (downloading) return;
+    if (downloading || !confirmedOrder) return;
     setDownloading(true);
+    setErrorMsg('');
     try {
-      if (product.filePath) {
-        await downloadProductFile(
-          product.filePath,
-          product.fileName || `${product.slug}.${product.format.toLowerCase()}`
-        );
-      }
+      await verifyAndDownloadPurchasedFile({
+        orderId: confirmedOrder.id,
+        buyerEmail: confirmedOrder.buyerEmail,
+        fallbackProduct: product,
+      });
     } catch (err) {
-      setErrorMsg(err.message || 'Gagal mengunduh file produk.');
+      setErrorMsg(err.message || 'Gagal memverifikasi akses unduhan file.');
     } finally {
       setDownloading(false);
     }
   };
 
+  const handleClaimRedownload = async (e) => {
+    e.preventDefault();
+    if (downloading) return;
+    setDownloading(true);
+    setErrorMsg('');
+    setClaimSuccess('');
+    try {
+      const verified = await verifyAndDownloadPurchasedFile({
+        orderId: claimInvoice,
+        buyerEmail: claimEmail,
+        fallbackProduct: null,
+      });
+      setClaimSuccess(
+        `Invoice ${verified.orderId} terverifikasi! Mengunduh "${verified.productTitle}"...`
+      );
+    } catch (err) {
+      setErrorMsg(err.message || 'Invoice atau email tidak cocok.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleCopyInvoice = () => {
+    if (!confirmedOrder?.id) return;
+    navigator.clipboard?.writeText(confirmedOrder.id);
+    setCopiedInv(true);
+    setTimeout(() => setCopiedInv(false), 1800);
+  };
+
   const handleClose = () => {
+    setMode('buy');
     setBuyerEmail('');
     setStep('qris');
     setErrorMsg('');
     setConfirmedOrder(null);
+    setClaimInvoice('');
+    setClaimEmail('');
+    setClaimSuccess('');
     onClose();
   };
 
@@ -87,23 +130,58 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[1px]">
       <div className="w-full max-w-md bg-[#F6F4EF] dark:bg-[#111114] border-l border-zinc-200 dark:border-zinc-800 h-full flex flex-col justify-between overflow-y-auto">
         {/* Header */}
-        <div className="p-5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-mono uppercase text-[#E05A3A]">
-              Instant QRIS Checkout
+        <div className="p-5 border-b border-zinc-200 dark:border-zinc-800 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-mono uppercase text-[#E05A3A]">
+                Instant QRIS Checkout
+              </div>
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                {product.title}
+              </h2>
             </div>
-            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-              {product.title}
-            </h2>
+
+            <button
+              type="button"
+              onClick={handleClose}
+              className="p-1.5 border border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleClose}
-            className="p-1.5 border border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {/* Switcher Beli Baru vs Klaim Unduhan Ulang */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('buy');
+                setErrorMsg('');
+              }}
+              className={`py-1.5 px-2.5 text-[11px] font-mono border transition-colors ${
+                mode === 'buy'
+                  ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                  : 'border-zinc-300 dark:border-zinc-700 text-zinc-500'
+              }`}
+            >
+              Beli via QRIS
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMode('claim');
+                setErrorMsg('');
+              }}
+              className={`py-1.5 px-2.5 text-[11px] font-mono border transition-colors ${
+                mode === 'claim'
+                  ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                  : 'border-zinc-300 dark:border-zinc-700 text-zinc-500'
+              }`}
+            >
+              Sudah Bayar? Unduh Ulang
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -115,7 +193,72 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
             </div>
           )}
 
-          {step === 'qris' ? (
+          {mode === 'claim' ? (
+            <form onSubmit={handleClaimRedownload} className="space-y-4">
+              <div className="p-3.5 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#16161A] space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
+                <div className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                  VERIFIKASI BUKTI PEMBAYARAN
+                </div>
+                <p>
+                  Masukkan Nomor Invoice (<span className="font-mono">INV-XXXXXX</span>) dan email yang digunakan saat pembelian untuk membuka kembali akses unduhan terenkripsi.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Nomor Invoice *
+                </label>
+                <div className="relative">
+                  <Receipt className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={claimInvoice}
+                    onChange={(e) => setClaimInvoice(e.target.value.toUpperCase())}
+                    placeholder="INV-123456"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm font-mono bg-white dark:bg-[#16161A] border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#E05A3A]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Email Pembeli *
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={claimEmail}
+                    onChange={(e) => setClaimEmail(e.target.value)}
+                    placeholder="nama@email.com"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-white dark:bg-[#16161A] border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#E05A3A]"
+                  />
+                </div>
+              </div>
+
+              {claimSuccess && (
+                <div className="p-3 border border-[#3D7A5A] bg-[#3D7A5A]/10 text-xs text-[#2D6247] dark:text-[#7BD4A6] flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{claimSuccess}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={downloading}
+                className="w-full py-3 px-4 bg-[#3D7A5A] hover:bg-[#316449] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                <span>
+                  {downloading
+                    ? 'Memverifikasi & Mengunduh...'
+                    : 'Verifikasi & Unduh File'}
+                </span>
+              </button>
+            </form>
+          ) : step === 'qris' ? (
             <form onSubmit={handleSimulatePay} className="space-y-4">
               <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#16161A] space-y-2">
                 <div className="flex items-center justify-between text-xs font-mono text-zinc-500">
@@ -196,16 +339,33 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
                   <span>Pembayaran QRIS Terverifikasi!</span>
                 </div>
                 <p className="text-xs text-zinc-700 dark:text-zinc-300">
-                  Invoice{' '}
+                  Simpan Nomor Invoice{' '}
                   <strong className="font-mono">{confirmedOrder?.id}</strong>{' '}
-                  telah tercatat di sistem dan saldo penjual otomatis diperbarui.
+                  untuk mengakses ulang unduhan file kapan saja.
                 </p>
               </div>
 
               <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#16161A] space-y-2 text-xs font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-500">No. Invoice</span>
+                  <button
+                    type="button"
+                    onClick={handleCopyInvoice}
+                    className="inline-flex items-center gap-1 font-semibold text-zinc-900 dark:text-zinc-100 hover:text-[#E05A3A]"
+                  >
+                    <span>{confirmedOrder?.id}</span>
+                    {copiedInv ? (
+                      <Check className="w-3.5 h-3.5 text-[#3D7A5A]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Pembeli</span>
-                  <span>{confirmedOrder?.buyerEmail}</span>
+                  <span className="truncate max-w-[200px]">
+                    {confirmedOrder?.buyerEmail}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Nominal</span>
@@ -244,7 +404,7 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
 
         {/* Footer */}
         <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 text-[11px] font-mono text-zinc-500 text-center">
-          Transaksi dilindungi sistem escrow 1×36 jam
+          Akses file terverifikasi invoice • Perlindungan escrow 1×36 jam
         </div>
       </div>
     </div>

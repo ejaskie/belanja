@@ -128,6 +128,19 @@ export async function deleteProductFileByPath(filePath) {
   await supabase.storage.from(PRODUCT_FILES_BUCKET).remove([filePath]);
 }
 
+function triggerBrowserDownload(url, fileName) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+/**
+ * Unduhan langsung untuk Kreator pemilik file & Admin kurasi (membutuhkan sesi login)
+ */
 export async function downloadProductFile(filePath, downloadFileName) {
   if (!filePath) {
     throw new Error('Path file produk tidak tersedia.');
@@ -136,27 +149,21 @@ export async function downloadProductFile(filePath, downloadFileName) {
     throw new Error('Supabase Storage belum terhubung.');
   }
 
-  const cleanFileName = downloadFileName || filePath.split('/').pop() || 'produk-digital';
+  const cleanFileName =
+    downloadFileName || filePath.split('/').pop() || 'produk-digital';
 
-  // 1. Buat Signed URL dengan header attachment agar browser langsung mengunduh file
+  // Signed URL berdurasi singkat (120 detik) dengan attachment disposition
   const { data: signedData, error: signedError } = await supabase.storage
     .from(PRODUCT_FILES_BUCKET)
-    .createSignedUrl(filePath, 300, {
+    .createSignedUrl(filePath, 120, {
       download: cleanFileName,
     });
 
   if (!signedError && signedData?.signedUrl) {
-    const link = document.createElement('a');
-    link.href = signedData.signedUrl;
-    link.download = cleanFileName;
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    triggerBrowserDownload(signedData.signedUrl, cleanFileName);
     return;
   }
 
-  // 2. Fallback: unduh langsung sebagai Blob jika signed URL dibatasi
   const { data: blobData, error: downloadError } = await supabase.storage
     .from(PRODUCT_FILES_BUCKET)
     .download(filePath);
@@ -165,16 +172,86 @@ export async function downloadProductFile(filePath, downloadFileName) {
     throw new Error(
       downloadError?.message ||
         signedError?.message ||
-        'Gagal mengunduh file produk dari penyimpanan.'
+        'Akses ditolak: hanya pemilik file, Admin, atau pembeli sah yang dapat mengunduh.'
     );
   }
 
   const blobUrl = URL.createObjectURL(blobData);
-  const link = document.createElement('a');
-  link.href = blobUrl;
-  link.download = cleanFileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  triggerBrowserDownload(blobUrl, cleanFileName);
   setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+}
+
+/**
+ * Verifikasi bukti transaksi (Invoice + Email Pembeli) sebelum mengunduh file
+ */
+export async function verifyAndDownloadPurchasedFile({
+  orderId,
+  buyerEmail,
+  fallbackProduct,
+}) {
+  const cleanOrderId = String(orderId || '').trim();
+  const cleanEmail = String(buyerEmail || '').trim();
+
+  if (!cleanOrderId || !cleanEmail) {
+    throw new Error('Nomor Invoice dan Email Pembeli wajib diisi.');
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    if (fallbackProduct?.filePath) {
+      await downloadProductFile(
+        fallbackProduct.filePath,
+        fallbackProduct.fileName ||
+          `${fallbackProduct.slug}.${String(
+            fallbackProduct.format || 'zip'
+          ).toLowerCase()}`
+      );
+      return fallbackProduct;
+    }
+    throw new Error('Supabase belum terhubung.');
+  }
+
+  // 1. Validasi kombinasi Invoice + Email di database via RPC SECURITY DEFINER
+  const { data: verified, error: rpcError } = await supabase.rpc(
+    'verify_order_for_download',
+    {
+      p_order_id: cleanOrderId,
+      p_buyer_email: cleanEmail,
+    }
+  );
+
+  if (rpcError || !verified?.filePath) {
+    throw new Error(
+      rpcError?.message || 'Bukti pembelian tidak valid atau file tidak ditemukan.'
+    );
+  }
+
+  const cleanFileName =
+    verified.fileName ||
+    `${verified.productId || 'produk'}.${String(
+      verified.format || 'zip'
+    ).toLowerCase()}`;
+
+  // 2. Jika Edge Function penandatangan URL tersedia, gunakan untuk bucket private penuh
+  try {
+    const { data: fnData, error: fnError } = await supabase.functions.invoke(
+      'sign-purchase-download',
+      {
+        body: {
+          orderId: cleanOrderId,
+          buyerEmail: cleanEmail,
+        },
+      }
+    );
+
+    if (!fnError && fnData?.signedUrl) {
+      triggerBrowserDownload(fnData.signedUrl, cleanFileName);
+      return verified;
+    }
+  } catch {
+    // Lanjut ke fallback Storage jika Edge Function belum dideploy
+  }
+
+  // 3. Fallback Storage client
+  await downloadProductFile(verified.filePath, cleanFileName);
+  return verified;
 }

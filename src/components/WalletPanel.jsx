@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Wallet,
   Clock,
@@ -8,6 +8,7 @@ import {
   Landmark,
   Smartphone,
   ShieldAlert,
+  LockKeyhole,
 } from 'lucide-react';
 import { formatRupiah } from '../data/mockCatalog';
 import {
@@ -19,8 +20,8 @@ import {
 } from '../services/walletService';
 
 export default function WalletPanel({
-  orders,
-  withdrawals,
+  orders = [],
+  withdrawals = [],
   platformSettings,
   onWithdrawalCreated,
 }) {
@@ -55,6 +56,7 @@ export default function WalletPanel({
   useEffect(() => {
     if (withdrawals.length > 0 && !accountNumber) {
       const last = withdrawals[0];
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setChannelType(last.channelType || 'bank');
       setProvider(last.provider || PAYOUT_PROVIDERS.bank[0]);
       setAccountNumber(last.accountNumber || '');
@@ -62,7 +64,37 @@ export default function WalletPanel({
     }
   }, [withdrawals, accountNumber]);
 
-  const summary = calculateWalletSummary(orders, withdrawals, nowMs);
+  // Hitung dana yang sedang dibekukan karena sengketa/refund
+  const disputeStats = useMemo(() => {
+    const frozenOrders = orders.filter((o) =>
+      ['disputed', 'refunded'].includes(o.disputeStatus || 'none')
+    );
+    const frozenAmount = frozenOrders.reduce(
+      (sum, o) => sum + Number(o.netAmount || 0),
+      0
+    );
+    return {
+      count: frozenOrders.length,
+      amount: frozenAmount,
+    };
+  }, [orders]);
+
+  const baseSummary = calculateWalletSummary(orders, withdrawals, nowMs);
+
+  // Amankan saldo tersedia & saldo ditahan agar dana sengketa tidak ikut terbuka
+  const safeAvailableBalance = Math.max(
+    0,
+    Number(baseSummary.availableBalance || 0) -
+      (baseSummary.disputeAdjusted ? 0 : disputeStats.amount)
+  );
+
+  const summary = {
+    ...baseSummary,
+    availableBalance: safeAvailableBalance,
+    frozenBalance: baseSummary.frozenBalance ?? disputeStats.amount,
+    frozenCount: baseSummary.frozenCount ?? disputeStats.count,
+  };
+
   const canWithdraw = summary.availableBalance >= minWithdrawal;
 
   const numericAmount = Math.floor(Number(amount) || 0);
@@ -81,7 +113,9 @@ export default function WalletPanel({
     setSuccessMsg('');
 
     if (numericAmount < minWithdrawal) {
-      setErrorMsg(`Minimal penarikan saldo adalah ${formatRupiah(minWithdrawal)}.`);
+      setErrorMsg(
+        `Minimal penarikan saldo adalah ${formatRupiah(minWithdrawal)}.`
+      );
       return;
     }
 
@@ -137,7 +171,8 @@ export default function WalletPanel({
               {formatRupiah(summary.availableBalance)}
             </div>
             <p className="text-[11px] text-zinc-500">
-              Minimal {formatRupiah(minWithdrawal)} • Admin {formatRupiah(adminFee)}/tarik
+              Minimal {formatRupiah(minWithdrawal)} • Admin{' '}
+              {formatRupiah(adminFee)}/tarik
             </p>
           </div>
 
@@ -173,7 +208,7 @@ export default function WalletPanel({
           </button>
         </div>
 
-        {/* 2. Saldo Ditahan 1x36 Jam */}
+        {/* 2. Saldo Ditahan 1x36 Jam & Dana Sengketa */}
         <div className="p-5 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] flex flex-col justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs font-mono text-zinc-500">
@@ -185,14 +220,22 @@ export default function WalletPanel({
             </div>
             <p className="text-[11px] text-zinc-500 leading-relaxed">
               {summary.heldCount > 0
-                ? `${summary.heldCount} transaksi (net setelah fee platform) menunggu masa verifikasi 36 jam.`
+                ? `${summary.heldCount} transaksi menunggu masa verifikasi 36 jam.`
                 : 'Tidak ada dana yang sedang ditahan saat ini.'}
             </p>
           </div>
 
-          <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center gap-1.5 text-[11px] font-mono text-zinc-500">
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span>Perlindungan transaksi 36 jam aktif</span>
+          <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="inline-flex items-center gap-1 text-zinc-500">
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span>Escrow 36 jam</span>
+            </span>
+            {summary.frozenAmount > 0 && (
+              <span className="inline-flex items-center gap-1 text-[#E05A3A]">
+                <LockKeyhole className="w-3.5 h-3.5 shrink-0" />
+                <span>Sengketa: {formatRupiah(summary.frozenAmount)}</span>
+              </span>
+            )}
           </div>
         </div>
 
@@ -217,6 +260,19 @@ export default function WalletPanel({
           </div>
         </div>
       </div>
+
+      {summary.frozenCount > 0 && (
+        <div className="p-3 border border-[#E05A3A]/60 bg-[#E05A3A]/10 text-xs text-[#E05A3A] flex items-start gap-2">
+          <LockKeyhole className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            Terdapat <strong>{summary.frozenCount} transaksi</strong> senilai{' '}
+            <strong className="font-mono">
+              {formatRupiah(summary.frozenAmount)}
+            </strong>{' '}
+            yang sedang dibekukan Admin untuk pemeriksaan sengketa pembeli.
+          </span>
+        </div>
+      )}
 
       {successMsg && (
         <div className="p-3 border border-[#3D7A5A] bg-[#3D7A5A]/10 text-xs font-medium text-[#2D6247] dark:text-[#7BD4A6] flex items-center gap-2">
@@ -304,7 +360,9 @@ export default function WalletPanel({
 
             <div className="space-y-1">
               <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                {channelType === 'bank' ? 'Nomor Rekening *' : 'Nomor HP E-Wallet *'}
+                {channelType === 'bank'
+                  ? 'Nomor Rekening *'
+                  : 'Nomor HP E-Wallet *'}
               </label>
               <input
                 type="text"
