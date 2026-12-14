@@ -1,8 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
-  CREATORS
-} from '../data/mockCatalog';
-import {
   HOLD_DURATION_MS,
   DEFAULT_PLATFORM_FEE_PERCENT,
 } from './walletService';
@@ -39,6 +36,10 @@ function mapProductFromDb(row) {
     artworkStyle: row.artwork_style || 'grid',
     accent: row.accent || 'terracotta',
     deliverables: Array.isArray(row.deliverables) ? row.deliverables : [],
+    moderationStatus: row.moderation_status || 'approved',
+    moderationNote: row.moderation_note || '',
+    moderatedAt: row.moderated_at || null,
+    licenseAccepted: Boolean(row.license_accepted),
   };
 }
 
@@ -74,9 +75,9 @@ export function mapOrderFromDb(row) {
 export async function fetchCatalogSnapshot() {
   if (!isSupabaseConfigured || !supabase) {
     return {
-      source: 'supabase',
-      creators: creatorsRes.data || [],
-      products: (productsRes.data || []).map(mapProductFromDb),
+      source: 'local',
+      creators: [],
+      products: [],
     };
   }
 
@@ -93,8 +94,8 @@ export async function fetchCatalogSnapshot() {
 
   return {
     source: 'supabase',
-    creators: creatorsRes.data.length > 0 ? creatorsRes.data : CREATORS,
-    products: productsRes.data.map(mapProductFromDb),
+    creators: creatorsRes.data || [],
+    products: (productsRes.data || []).map(mapProductFromDb),
   };
 }
 
@@ -141,6 +142,9 @@ export async function createProductInDb(product) {
     artwork_style: product.artworkStyle || 'grid',
     accent: product.accent || 'terracotta',
     deliverables: product.deliverables,
+    moderation_status: 'pending_review',
+    moderation_note: '',
+    license_accepted: Boolean(product.licenseAccepted),
   };
 
   const { data, error } = await supabase
@@ -172,6 +176,12 @@ export async function updateProductInDb(productId, updates) {
     deliverables: updates.deliverables,
   };
 
+  if (updates.licenseAccepted !== undefined) {
+    payload.license_accepted = Boolean(updates.licenseAccepted);
+  }
+
+  // Trigger PostgreSQL otomatis mengembalikan moderation_status ke 'pending_review'
+  // jika file_path, price, title, category, atau cover_url mengalami perubahan.
   const { data, error } = await supabase
     .from('products')
     .update(payload)
@@ -222,7 +232,8 @@ export async function createOrderInDb(
   const orderId =
     order.id || `INV-${Math.floor(100000 + Math.random() * 900000)}`;
   const productId = order.productId || order.product_id || '';
-  const productTitle = order.productTitle || order.product_title || 'Produk Digital';
+  const productTitle =
+    order.productTitle || order.product_title || 'Produk Digital';
   const creatorUsername =
     order.creatorUsername || order.creator_username || '';
   const buyerEmail = (order.buyerEmail || order.buyer_email || '').trim();

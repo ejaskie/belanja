@@ -15,6 +15,7 @@ import {
   Trash2,
   Save,
   Clock,
+  ShieldAlert,
 } from 'lucide-react';
 import { CATEGORIES, formatRupiah } from '../data/mockCatalog';
 import {
@@ -79,6 +80,7 @@ export default function CreatorStudio({
   const [category, setCategory] = useState('Design & UI');
   const [summary, setSummary] = useState('');
   const [visibility, setVisibility] = useState('public');
+  const [licenseAccepted, setLicenseAccepted] = useState(false);
 
   // File states
   const [coverFile, setCoverFile] = useState(null);
@@ -144,7 +146,9 @@ export default function CreatorStudio({
           className="p-5 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-4"
         >
           <div className="space-y-1">
-            <label className="block text-xs font-medium">Nama Kreator / Toko *</label>
+            <label className="block text-xs font-medium">
+              Nama Kreator / Toko *
+            </label>
             <input
               type="text"
               required
@@ -156,7 +160,9 @@ export default function CreatorStudio({
           </div>
 
           <div className="space-y-1">
-            <label className="block text-xs font-medium">Username Etalase *</label>
+            <label className="block text-xs font-medium">
+              Username Etalase *
+            </label>
             <div className="flex items-center border border-zinc-300 dark:border-zinc-700">
               <span className="px-3 py-2 text-xs font-mono text-zinc-500 bg-zinc-100 dark:bg-zinc-900 border-r border-zinc-300 dark:border-zinc-700">
                 belanja.cv/@
@@ -175,7 +181,9 @@ export default function CreatorStudio({
           </div>
 
           <div className="space-y-1">
-            <label className="block text-xs font-medium">Deskripsi Singkat Keahlian</label>
+            <label className="block text-xs font-medium">
+              Deskripsi Singkat Keahlian
+            </label>
             <input
               type="text"
               value={setupRole}
@@ -191,7 +199,9 @@ export default function CreatorStudio({
             className="w-full py-2.5 px-4 bg-[#E05A3A] text-white text-xs font-semibold flex items-center justify-center gap-2"
           >
             <Store className="w-4 h-4" />
-            <span>{setupLoading ? 'Menyimpan...' : 'Aktifkan Etalase Sekarang'}</span>
+            <span>
+              {setupLoading ? 'Menyimpan...' : 'Aktifkan Etalase Sekarang'}
+            </span>
           </button>
         </form>
       </main>
@@ -213,6 +223,7 @@ export default function CreatorStudio({
     setCategory('Design & UI');
     setSummary('');
     setVisibility('public');
+    setLicenseAccepted(false);
     setCoverFile(null);
     setCoverPreviewUrl('');
     setProductFile(null);
@@ -233,6 +244,7 @@ export default function CreatorStudio({
     setCategory(product.category);
     setSummary(product.summary || '');
     setVisibility(product.visibility);
+    setLicenseAccepted(Boolean(product.licenseAccepted));
     setCoverFile(null);
     setCoverPreviewUrl(product.coverUrl || '');
     setProductFile(null);
@@ -283,6 +295,8 @@ export default function CreatorStudio({
 
     setErrorNotice('');
     setProductFile(file);
+    // Wajib centang ulang pernyataan lisensi setiap kali file baru dipilih
+    setLicenseAccepted(false);
   };
 
   const clearProductFile = () => {
@@ -297,6 +311,13 @@ export default function CreatorStudio({
   const handleSubmitForm = async (e) => {
     e.preventDefault();
     if (!title.trim() || isSubmitting) return;
+
+    if (!licenseAccepted) {
+      setErrorNotice(
+        'Centang pernyataan keaslian & hak distribusi produk digital terlebih dahulu.'
+      );
+      return;
+    }
 
     if (!editingProduct) {
       const fileCheck = validateProductFile(productFile);
@@ -345,13 +366,37 @@ export default function CreatorStudio({
           nextFormat = uploadedFile.format;
         }
 
+        const nextTitle = title.trim();
+        const nextPrice = Math.max(5000, Number(price) || 50000);
+        const nextSummary =
+          summary.trim() ||
+          `File digital (${nextFileName || nextFormat}) siap unduh instan setelah pembayaran QRIS.`;
+
+        // Reset status ke pending_review apabila ada perubahan file/konten atau pengajuan ulang dari status ditolak
+        const hasContentChanged =
+          Boolean(coverFile) ||
+          removeExistingCover ||
+          Boolean(productFile) ||
+          nextTitle !== editingProduct.title ||
+          nextSummary !== (editingProduct.summary || '') ||
+          nextPrice !== Number(editingProduct.price) ||
+          category !== editingProduct.category;
+
+        const currentModStatus = editingProduct.moderationStatus || 'approved';
+        const nextModerationStatus =
+          hasContentChanged || currentModStatus === 'rejected'
+            ? 'pending_review'
+            : currentModStatus;
+        const nextModerationNote =
+          nextModerationStatus === 'pending_review'
+            ? ''
+            : editingProduct.moderationNote || '';
+
         setUploadStage('Menyimpan perubahan...');
         await onUpdateProduct(editingProduct.id, {
-          title: title.trim(),
-          summary:
-            summary.trim() ||
-            `File digital (${nextFileName || nextFormat}) siap unduh instan setelah pembayaran QRIS.`,
-          price: Math.max(5000, Number(price) || 50000),
+          title: nextTitle,
+          summary: nextSummary,
+          price: nextPrice,
           category,
           format: nextFormat,
           fileSize: nextFileSize,
@@ -359,6 +404,9 @@ export default function CreatorStudio({
           filePath: nextFilePath,
           coverUrl: nextCoverUrl,
           visibility,
+          licenseAccepted: true,
+          moderationStatus: nextModerationStatus,
+          moderationNote: nextModerationNote,
           deliverables: nextFileName
             ? [
                 `File asli: ${nextFileName} (${nextFileSize})`,
@@ -367,10 +415,13 @@ export default function CreatorStudio({
             : editingProduct.deliverables,
         });
 
-        const updatedTitle = title.trim();
         resetFormToCreateMode();
-        setPublishedNotice(`Perubahan pada "${updatedTitle}" berhasil disimpan.`);
-        setTimeout(() => setPublishedNotice(''), 4000);
+        setPublishedNotice(
+          nextModerationStatus === 'pending_review'
+            ? `Perubahan pada "${nextTitle}" disimpan dan masuk antrean kurasi ulang Admin sebelum tayang.`
+            : `Perubahan pada "${nextTitle}" berhasil disimpan.`
+        );
+        setTimeout(() => setPublishedNotice(''), 4500);
       } else {
         let uploadedCoverUrl = null;
         if (coverFile) {
@@ -406,6 +457,9 @@ export default function CreatorStudio({
           filePath: uploadedFile.filePath,
           coverUrl: uploadedCoverUrl,
           visibility,
+          licenseAccepted: true,
+          moderationStatus: 'pending_review',
+          moderationNote: '',
           salesCount: 0,
           createdAt: new Date().toISOString().slice(0, 10),
           artworkStyle: 'grid',
@@ -421,10 +475,10 @@ export default function CreatorStudio({
         resetFormToCreateMode();
         setPublishedNotice(
           visibility === 'public'
-            ? 'Produk & file berhasil diunggah dan langsung tampil di Beranda Publik.'
-            : `Produk & file tersimpan sebagai Private Link (/s/${newProduct.slug}).`
+            ? 'Produk & file berhasil diunggah. Menunggu kurasi Admin sebelum tampil di Beranda Publik.'
+            : `Produk & file tersimpan sebagai Private Link (/s/${newProduct.slug}) dan menunggu persetujuan kurasi Admin.`
         );
-        setTimeout(() => setPublishedNotice(''), 4500);
+        setTimeout(() => setPublishedNotice(''), 5000);
       }
     } catch (err) {
       setErrorNotice(err.message || 'Gagal menyimpan produk.');
@@ -467,21 +521,21 @@ export default function CreatorStudio({
   };
 
   return (
-    <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <main className="max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-6 overflow-x-hidden">
       {/* Top Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800 pb-4">
-        <div>
-          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+        <div className="min-w-0">
+          <h1 className="text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-100">
             Creator Studio • {currentCreator.name}
           </h1>
-          <p className="text-xs font-mono text-zinc-500 dark:text-zinc-400">
+          <p className="text-[11px] sm:text-xs font-mono text-zinc-500 dark:text-zinc-400 break-words">
             Login sebagai {session.user.email} • Fee Platform: {feePercent}% per transaksi
           </p>
         </div>
 
         <button
           onClick={() => onSelectCreator(currentCreator.username)}
-          className="px-3.5 py-2 text-xs font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:border-zinc-900 dark:hover:border-zinc-400 flex items-center gap-1.5 self-start sm:self-auto"
+          className="px-3.5 py-2 text-xs font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:border-zinc-900 dark:hover:border-zinc-400 flex items-center gap-1.5 self-start sm:self-auto shrink-0"
         >
           <span>Lihat Etalase Publik Saya</span>
           <ArrowUpRight className="w-3.5 h-3.5" />
@@ -515,7 +569,7 @@ export default function CreatorStudio({
         <form
           ref={formRef}
           onSubmit={handleSubmitForm}
-          className={`lg:col-span-5 p-5 border bg-white dark:bg-[#141417] space-y-4 h-fit transition-colors ${
+          className={`lg:col-span-5 p-4 sm:p-5 border bg-white dark:bg-[#141417] space-y-4 h-fit transition-colors ${
             editingProduct
               ? 'border-[#E05A3A]'
               : 'border-zinc-200 dark:border-zinc-800'
@@ -523,7 +577,7 @@ export default function CreatorStudio({
         >
           <div className="flex items-center justify-between gap-2">
             <span
-              className={`text-xs font-mono uppercase tracking-wider ${
+              className={`text-xs font-mono uppercase tracking-wider truncate ${
                 editingProduct
                   ? 'text-[#E05A3A] font-semibold'
                   : 'text-zinc-500'
@@ -538,12 +592,12 @@ export default function CreatorStudio({
               <button
                 type="button"
                 onClick={resetFormToCreateMode}
-                className="px-2 py-1 text-[11px] font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-900 dark:hover:border-zinc-400"
+                className="px-2 py-1 text-[11px] font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-900 dark:hover:border-zinc-400 shrink-0"
               >
                 Batal Edit
               </button>
             ) : (
-              <span className="text-[11px] font-mono text-zinc-400">
+              <span className="text-[11px] font-mono text-zinc-400 shrink-0">
                 Max File {MAX_PRODUCT_FILE_SIZE_MB}MB
               </span>
             )}
@@ -551,11 +605,11 @@ export default function CreatorStudio({
 
           {/* 1. Gambar Cover */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-xs gap-2">
               <label className="font-medium text-zinc-700 dark:text-zinc-300">
                 Gambar Cover Produk
               </label>
-              <span className="font-mono text-[11px] text-zinc-500">
+              <span className="font-mono text-[11px] text-zinc-500 shrink-0">
                 JPG/PNG/WEBP • Maks {MAX_COVER_SIZE_MB} MB
               </span>
             </div>
@@ -575,7 +629,7 @@ export default function CreatorStudio({
                   alt="Preview cover"
                   className="w-full h-full object-cover"
                 />
-                <div className="absolute bottom-2 left-2 px-2 py-0.5 text-[10px] font-mono bg-black/80 text-zinc-200 border border-zinc-700">
+                <div className="absolute bottom-2 left-2 px-2 py-0.5 text-[10px] font-mono bg-black/80 text-zinc-200 border border-zinc-700 max-w-[75%] truncate">
                   {coverFile
                     ? `${coverFile.name} (${formatFileSize(coverFile.size)})`
                     : 'Cover saat ini'}
@@ -614,13 +668,13 @@ export default function CreatorStudio({
 
           {/* 2. File Produk Digital */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-xs gap-2">
               <label className="font-medium text-zinc-700 dark:text-zinc-300">
                 {editingProduct
                   ? 'Ganti File Produk (Opsional)'
                   : 'File Produk yang Dijual *'}
               </label>
-              <span className="font-mono text-[11px] text-[#E05A3A]">
+              <span className="font-mono text-[11px] text-[#E05A3A] shrink-0">
                 Maks {MAX_PRODUCT_FILE_SIZE_MB} MB
               </span>
             </div>
@@ -765,11 +819,11 @@ export default function CreatorStudio({
                 }`}
               >
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                  <Globe className="w-3.5 h-3.5 text-[#3D7A5A]" />
+                  <Globe className="w-3.5 h-3.5 text-[#3D7A5A] shrink-0" />
                   <span>Publik (Beranda)</span>
                 </div>
                 <p className="text-[11px] text-zinc-500">
-                  Tampil di Beranda Utama & etalase profil.
+                  Tampil di Beranda Utama setelah disetujui kurasi Admin.
                 </p>
               </button>
 
@@ -783,15 +837,28 @@ export default function CreatorStudio({
                 }`}
               >
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                  <Lock className="w-3.5 h-3.5 text-amber-500" />
+                  <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                   <span>Private Link</span>
                 </div>
                 <p className="text-[11px] text-zinc-500">
-                  Hanya lewat link /s/:slug & halaman profil.
+                  Hanya lewat link /s/:slug & halaman profil setelah kurasi.
                 </p>
               </button>
             </div>
           </div>
+
+          {/* 7. Pernyataan Hak Cipta & Kepatuhan Konten */}
+          <label className="p-3 border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#111114] flex items-start gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={licenseAccepted}
+              onChange={(e) => setLicenseAccepted(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-[#E05A3A] shrink-0"
+            />
+            <span className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+              Saya menyatakan bahwa file digital ini adalah karya asli saya atau saya memiliki hak distribusi komersial yang sah, bebas malware/bajakan/konten ilegal, serta bersedia melalui proses kurasi Admin sebelum tayang.
+            </span>
+          </label>
 
           <div className="flex items-center gap-2">
             {editingProduct && (
@@ -806,25 +873,25 @@ export default function CreatorStudio({
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !licenseAccepted}
               className="flex-1 py-2.5 px-4 bg-[#E05A3A] hover:bg-[#c94b2d] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
             >
               {editingProduct ? (
                 <>
-                  <Save className="w-4 h-4" />
+                  <Save className="w-4 h-4 shrink-0" />
                   <span>
                     {isSubmitting
                       ? uploadStage || 'Menyimpan...'
-                      : 'Simpan Perubahan'}
+                      : 'Simpan & Ajukan Kurasi'}
                   </span>
                 </>
               ) : (
                 <>
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 shrink-0" />
                   <span>
                     {isSubmitting
                       ? uploadStage || 'Mengunggah...'
-                      : 'Upload & Terbitkan Produk'}
+                      : 'Upload & Ajukan Kurasi'}
                   </span>
                 </>
               )}
@@ -846,6 +913,7 @@ export default function CreatorStudio({
                 {myProducts.map((item) => {
                   const isBeingEdited = editingProduct?.id === item.id;
                   const isConfirmingDelete = confirmDeleteId === item.id;
+                  const modStatus = item.moderationStatus || 'approved';
 
                   return (
                     <div
@@ -855,7 +923,7 @@ export default function CreatorStudio({
                       }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-start sm:items-center gap-3 min-w-0">
                           {item.coverUrl && (
                             <img
                               src={item.coverUrl}
@@ -864,9 +932,33 @@ export default function CreatorStudio({
                             />
                           )}
                           <div className="space-y-1 min-w-0">
-                            <div className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">
-                              {item.title}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">
+                                {item.title}
+                              </span>
+
+                              {modStatus === 'pending_review' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-semibold border border-amber-600/60 bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                  <Clock className="w-3 h-3" />
+                                  <span>MENUNGGU KURASI</span>
+                                </span>
+                              )}
+
+                              {modStatus === 'approved' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>DISETUJUI</span>
+                                </span>
+                              )}
+
+                              {modStatus === 'rejected' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-semibold border border-[#E05A3A]/60 bg-[#E05A3A]/10 text-[#E05A3A]">
+                                  <ShieldAlert className="w-3 h-3" />
+                                  <span>DITOLAK KURASI</span>
+                                </span>
+                              )}
                             </div>
+
                             <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-zinc-500">
                               <span>{formatRupiah(item.price)}</span>
                               <span>•</span>
@@ -940,6 +1032,21 @@ export default function CreatorStudio({
                           )}
                         </div>
                       </div>
+
+                      {modStatus === 'rejected' && item.moderationNote && (
+                        <div className="p-2.5 border border-[#E05A3A]/50 bg-[#E05A3A]/10 text-[11px] font-mono text-[#E05A3A] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <span>
+                            Catatan Admin: {item.moderationNote}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleStartEdit(item)}
+                            className="underline font-semibold self-start sm:self-auto shrink-0"
+                          >
+                            Perbaiki & Ajukan Ulang
+                          </button>
+                        </div>
+                      )}
 
                       {isConfirmingDelete && (
                         <div className="p-2.5 border border-[#E05A3A]/60 bg-[#E05A3A]/10 flex flex-wrap items-center justify-between gap-2 text-xs">

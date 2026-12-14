@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ShieldCheck,
   Receipt,
@@ -16,15 +16,21 @@ import {
   RefreshCw,
   ArrowUpRight,
   Save,
+  Download,
+  ShieldAlert,
+  Users,
+  FileText,
 } from 'lucide-react';
 import { formatRupiah } from '../data/mockCatalog';
 import {
   fetchAdminOperationsData,
+  adminModerateProduct,
   adminDeleteProduct,
   adminSetProductVisibility,
   adminProcessWithdrawal,
   updatePlatformSettings,
 } from '../services/adminService';
+import { downloadProductFile } from '../services/storageService';
 import {
   isOrderSettled,
   formatHoldCountdown,
@@ -41,24 +47,31 @@ export default function AdminDashboard({
   onSettingsUpdated,
   onProductDeleted,
   onProductVisibilityChanged,
+  onProductModerated,
   onOpenPrivatePage,
   onSelectCreator,
 }) {
-  const [activeTab, setActiveTab] = useState('orders');
+  const [activeTab, setActiveTab] = useState('products');
   const [allOrders, setAllOrders] = useState([]);
   const [allWithdrawals, setAllWithdrawals] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
 
   const [orderQuery, setOrderQuery] = useState('');
   const [productQuery, setProductQuery] = useState('');
+  const [modFilter, setModFilter] = useState('all'); // 'all' | 'pending_review' | 'approved' | 'rejected'
   const [wdFilter, setWdFilter] = useState('all');
 
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [rejectingId, setRejectingId] = useState(null);
+  const [rejectNotes, setRejectNotes] = useState({});
+  const [modOverrides, setModOverrides] = useState({});
   const [busyId, setBusyId] = useState(null);
   const [wdNotes, setWdNotes] = useState({});
 
   // Settings form states
-  const [siteName, setSiteName] = useState(platformSettings.siteName || 'belanja.cv');
+  const [siteName, setSiteName] = useState(
+    platformSettings.siteName || 'belanja.cv'
+  );
   const [announcementBanner, setAnnouncementBanner] = useState(
     platformSettings.announcementBanner || ''
   );
@@ -73,6 +86,12 @@ export default function AdminDashboard({
   );
   const [minWithdrawalAmount, setMinWithdrawalAmount] = useState(
     String(platformSettings.minWithdrawalAmount ?? DEFAULT_MIN_WITHDRAWAL)
+  );
+  const [supportEmail, setSupportEmail] = useState(
+    platformSettings.supportEmail || 'support@belanja.cv'
+  );
+  const [supportWhatsapp, setSupportWhatsapp] = useState(
+    platformSettings.supportWhatsapp || '6281234567890'
   );
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -93,6 +112,8 @@ export default function AdminDashboard({
     setMinWithdrawalAmount(
       String(platformSettings.minWithdrawalAmount ?? DEFAULT_MIN_WITHDRAWAL)
     );
+    setSupportEmail(platformSettings.supportEmail || 'support@belanja.cv');
+    setSupportWhatsapp(platformSettings.supportWhatsapp || '6281234567890');
   }, [platformSettings]);
 
   const loadAdminData = useCallback(async () => {
@@ -114,6 +135,22 @@ export default function AdminDashboard({
     loadAdminData();
   }, [loadAdminData]);
 
+  // Gabungkan daftar produk dengan hasil moderasi terbaru secara instan
+  const effectiveProducts = useMemo(() => {
+    return products.map((p) => {
+      const override = modOverrides[p.id];
+      return override ? { ...p, ...override } : p;
+    });
+  }, [products, modOverrides]);
+
+  const pendingReviewCount = useMemo(
+    () =>
+      effectiveProducts.filter(
+        (p) => (p.moderationStatus || 'approved') === 'pending_review'
+      ).length,
+    [effectiveProducts]
+  );
+
   // Kalkulasi statistik global platform
   const totalGrossSales = allOrders.reduce((sum, o) => sum + o.amount, 0);
   const totalOrderFeeEarned = allOrders.reduce(
@@ -130,11 +167,79 @@ export default function AdminDashboard({
     0
   );
 
-  const pendingWithdrawals = allWithdrawals.filter((w) => w.status === 'pending');
+  const pendingWithdrawals = allWithdrawals.filter(
+    (w) => w.status === 'pending'
+  );
   const pendingNetTransferSum = pendingWithdrawals.reduce(
     (sum, w) => sum + w.netTransferAmount,
     0
   );
+
+  const handleInspectDownload = async (product) => {
+    if (!product.filePath || busyId) return;
+    setBusyId(`dl-${product.id}`);
+    setErrorMsg('');
+    try {
+      const fallbackName =
+        product.fileName ||
+        `${product.slug || 'asset'}.${String(
+          product.format || 'zip'
+        ).toLowerCase()}`;
+      await downloadProductFile(product.filePath, fallbackName);
+      setNotice(
+        `Mengunduh file "${fallbackName}" untuk pemeriksaan kurasi.`
+      );
+      setTimeout(() => setNotice(''), 4000);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal mengunduh file produk untuk kurasi.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleModerateProduct = async (product, status) => {
+    if (busyId) return;
+    const note =
+      status === 'rejected' ? (rejectNotes[product.id] || '').trim() : '';
+
+    if (status === 'rejected' && !note) {
+      setErrorMsg(
+        'Tuliskan alasan penolakan produk terlebih dahulu sebelum menolak.'
+      );
+      return;
+    }
+
+    setBusyId(product.id);
+    setErrorMsg('');
+    try {
+      const updated = await adminModerateProduct({
+        productId: product.id,
+        status,
+        note,
+      });
+
+      setModOverrides((prev) => ({
+        ...prev,
+        [product.id]: updated,
+      }));
+      onProductModerated?.(updated);
+
+      if (status === 'rejected') {
+        setRejectingId(null);
+      }
+
+      setNotice(
+        status === 'approved'
+          ? `Produk "${product.title}" (@${product.creatorUsername}) disetujui dan siap tayang.`
+          : `Produk "${product.title}" (@${product.creatorUsername}) ditolak dengan catatan kurasi.`
+      );
+      setTimeout(() => setNotice(''), 4500);
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal memperbarui status kurasi produk.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleDeleteProduct = async (product) => {
     if (busyId) return;
@@ -144,7 +249,9 @@ export default function AdminDashboard({
       await adminDeleteProduct(product);
       onProductDeleted(product.id);
       setConfirmDeleteId(null);
-      setNotice(`Produk "${product.title}" (@${product.creatorUsername}) dihapus permanen.`);
+      setNotice(
+        `Produk "${product.title}" (@${product.creatorUsername}) dihapus permanen.`
+      );
       setTimeout(() => setNotice(''), 4000);
     } catch (err) {
       setErrorMsg(err.message || 'Gagal menghapus produk.');
@@ -163,7 +270,9 @@ export default function AdminDashboard({
       onProductVisibilityChanged(product.id, confirmed);
       setNotice(
         `Status "${product.title}" diubah menjadi ${
-          confirmed === 'public' ? 'Publik' : 'Private (Disembunyikan dari Beranda)'
+          confirmed === 'public'
+            ? 'Publik'
+            : 'Private (Disembunyikan dari Beranda)'
         }.`
       );
       setTimeout(() => setNotice(''), 4000);
@@ -213,15 +322,51 @@ export default function AdminDashboard({
         platformFeePercent,
         withdrawalAdminFee,
         minWithdrawalAmount,
+        supportEmail,
+        supportWhatsapp,
       });
       onSettingsUpdated(updated);
-      setNotice('Pengaturan website & tarif monetisasi berhasil disimpan.');
+      setNotice('Pengaturan website, kontak & tarif berhasil disimpan.');
       setTimeout(() => setNotice(''), 4000);
     } catch (err) {
       setErrorMsg(err.message || 'Gagal menyimpan pengaturan website.');
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  // Ringkasan audit sumber transaksi untuk tiap pengajuan withdrawal
+  const getWithdrawalAuditSummary = (creatorUsername) => {
+    const creatorOrders = allOrders.filter(
+      (o) => o.creatorUsername === creatorUsername
+    );
+    const settledOrders = creatorOrders.filter((o) =>
+      isOrderSettled(o.availableAt)
+    );
+    const settledNetTotal = settledOrders.reduce(
+      (sum, o) => sum + o.netAmount,
+      0
+    );
+
+    const buyerCounts = {};
+    for (const ord of creatorOrders) {
+      const email = (ord.buyerEmail || 'unknown').toLowerCase();
+      buyerCounts[email] = (buyerCounts[email] || 0) + 1;
+    }
+
+    const uniqueBuyers = Object.keys(buyerCounts).length;
+    const repeatBuyers = Object.entries(buyerCounts)
+      .filter(([, count]) => count > 1)
+      .sort((a, b) => b[1] - a[1]);
+
+    return {
+      totalOrders: creatorOrders.length,
+      settledCount: settledOrders.length,
+      settledNetTotal,
+      uniqueBuyers,
+      repeatBuyers,
+      recentOrders: creatorOrders.slice(0, 3),
+    };
   };
 
   const filteredOrders = allOrders.filter((ord) => {
@@ -235,16 +380,34 @@ export default function AdminDashboard({
     );
   });
 
-  const filteredProducts = products.filter((prd) => {
+  const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      prd.title.toLowerCase().includes(q) ||
-      prd.creatorUsername.toLowerCase().includes(q) ||
-      prd.slug.toLowerCase().includes(q) ||
-      prd.category.toLowerCase().includes(q)
-    );
-  });
+    const statusPriority = {
+      pending_review: 0,
+      rejected: 1,
+      approved: 2,
+    };
+
+    return effectiveProducts
+      .filter((prd) => {
+        const modStatus = prd.moderationStatus || 'approved';
+        if (modFilter !== 'all' && modStatus !== modFilter) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          prd.title.toLowerCase().includes(q) ||
+          prd.creatorUsername.toLowerCase().includes(q) ||
+          prd.slug.toLowerCase().includes(q) ||
+          prd.category.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const pA = statusPriority[a.moderationStatus || 'approved'] ?? 2;
+        const pB = statusPriority[b.moderationStatus || 'approved'] ?? 2;
+        return pA - pB;
+      });
+  }, [effectiveProducts, productQuery, modFilter]);
 
   const filteredWithdrawals = allWithdrawals.filter((wd) => {
     if (wdFilter === 'all') return true;
@@ -252,18 +415,18 @@ export default function AdminDashboard({
   });
 
   return (
-    <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <main className="max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-6 overflow-x-hidden">
       {/* Header Panel Admin */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800 pb-4">
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[#E05A3A]">
-            <ShieldCheck className="w-4 h-4" />
+            <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>ADMINISTRATOR CONTROL PANEL</span>
           </div>
-          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+          <h1 className="text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-100">
             Manajemen Platform, Keuangan & Moderasi
           </h1>
-          <p className="text-xs font-mono text-zinc-500">
+          <p className="text-[11px] sm:text-xs font-mono text-zinc-500 break-words">
             Login Admin: {session?.user?.email} • Tarif Aktif:{' '}
             {platformSettings.platformFeePercent}%/order +{' '}
             {formatRupiah(platformSettings.withdrawalAdminFee)}/wd
@@ -274,7 +437,7 @@ export default function AdminDashboard({
           type="button"
           onClick={loadAdminData}
           disabled={loadingData}
-          className="px-3.5 py-2 text-xs font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-zinc-900 dark:hover:border-zinc-400 flex items-center gap-1.5 self-start sm:self-auto"
+          className="px-3.5 py-2 text-xs font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-zinc-900 dark:hover:border-zinc-400 flex items-center gap-1.5 self-start sm:self-auto shrink-0"
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`}
@@ -284,7 +447,7 @@ export default function AdminDashboard({
       </div>
 
       {/* 4 Kartu KPI Global */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-1">
           <div className="text-[11px] font-mono text-zinc-500">
             PENDAPATAN FEE PLATFORM
@@ -324,13 +487,13 @@ export default function AdminDashboard({
 
         <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-1">
           <div className="text-[11px] font-mono text-zinc-500">
-            ESCROW 36 JAM & KATALOG
+            ESCROW 36 JAM & KURASI
           </div>
           <div className="text-xl font-mono font-bold text-amber-600 dark:text-amber-400 tabular-nums">
             {formatRupiah(totalEscrowHeld)}
           </div>
           <div className="text-[11px] font-mono text-zinc-500">
-            {products.length} produk • {creators.length} kreator
+            {pendingReviewCount} produk tunggu kurasi • {creators.length} kreator
           </div>
         </div>
       </div>
@@ -353,58 +516,390 @@ export default function AdminDashboard({
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
         <button
           type="button"
-          onClick={() => setActiveTab('orders')}
-          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
-            activeTab === 'orders'
-              ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-              : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
-          }`}
-        >
-          <Receipt className="w-3.5 h-3.5" />
-          <span>Monitor Penjualan ({allOrders.length})</span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setActiveTab('products')}
-          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+          className={`px-3 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
             activeTab === 'products'
               ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
               : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
           }`}
         >
-          <Package className="w-3.5 h-3.5" />
-          <span>Moderasi Produk ({products.length})</span>
+          <Package className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            Kurasi Produk ({products.length})
+            {pendingReviewCount > 0 ? ` • ${pendingReviewCount} Baru` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('orders')}
+          className={`px-3 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+            activeTab === 'orders'
+              ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+              : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+          }`}
+        >
+          <Receipt className="w-3.5 h-3.5 shrink-0" />
+          <span>Monitor Penjualan ({allOrders.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('withdrawals')}
-          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+          className={`px-3 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
             activeTab === 'withdrawals'
               ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
               : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
           }`}
         >
-          <Wallet className="w-3.5 h-3.5" />
+          <Wallet className="w-3.5 h-3.5 shrink-0" />
           <span>Withdrawal ({pendingWithdrawals.length} pending)</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('settings')}
-          className={`px-3.5 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
+          className={`px-3 py-2 text-xs font-mono border flex items-center gap-1.5 transition-colors ${
             activeTab === 'settings'
               ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
               : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
           }`}
         >
-          <Sliders className="w-3.5 h-3.5" />
+          <Sliders className="w-3.5 h-3.5 shrink-0" />
           <span>Pengaturan & Tarif</span>
         </button>
       </div>
 
-      {/* TAB 1: MONITOR PENJUALAN */}
+      {/* TAB 1: KURASI & MODERASI PRODUK */}
+      {activeTab === 'products' && (
+        <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
+          <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs font-mono uppercase text-zinc-500">
+                Kurasi & Moderasi Produk Kreator
+              </span>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={productQuery}
+                  onChange={(e) => setProductQuery(e.target.value)}
+                  placeholder="Cari judul produk, @seller, slug..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+            </div>
+
+            {/* Filter Status Moderasi */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: `Semua (${effectiveProducts.length})` },
+                {
+                  id: 'pending_review',
+                  label: `Menunggu Review (${pendingReviewCount})`,
+                },
+                {
+                  id: 'approved',
+                  label: `Disetujui (${
+                    effectiveProducts.filter(
+                      (p) => (p.moderationStatus || 'approved') === 'approved'
+                    ).length
+                  })`,
+                },
+                {
+                  id: 'rejected',
+                  label: `Ditolak (${
+                    effectiveProducts.filter(
+                      (p) => p.moderationStatus === 'rejected'
+                    ).length
+                  })`,
+                },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setModFilter(tab.id)}
+                  className={`px-2.5 py-1 text-[11px] font-mono border transition-colors ${
+                    modFilter === tab.id
+                      ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                      : 'border-zinc-300 dark:border-zinc-700 text-zinc-500'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredProducts.length > 0 ? (
+            <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredProducts.map((item) => {
+                const modStatus = item.moderationStatus || 'approved';
+                const isConfirming = confirmDeleteId === item.id;
+                const isRejecting = rejectingId === item.id;
+                const isBusy = busyId === item.id;
+                const isDownloading = busyId === `dl-${item.id}`;
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`p-4 flex flex-col gap-3 ${
+                      modStatus === 'pending_review'
+                        ? 'bg-amber-500/[0.04]'
+                        : ''
+                    }`}
+                  >
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex items-start sm:items-center gap-3 min-w-0">
+                        {item.coverUrl ? (
+                          <img
+                            src={item.coverUrl}
+                            alt={item.title}
+                            className="w-16 h-12 object-cover border border-zinc-200 dark:border-zinc-800 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-16 h-12 border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4 text-zinc-400" />
+                          </div>
+                        )}
+
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-sm text-zinc-900 dark:text-zinc-100 break-words">
+                              {item.title}
+                            </span>
+
+                            {/* Lencana Status Kurasi */}
+                            {modStatus === 'pending_review' && (
+                              <span className="px-2 py-0.5 text-[10px] font-mono font-semibold border border-amber-600/60 bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                MENUNGGU KURASI
+                              </span>
+                            )}
+                            {modStatus === 'approved' && (
+                              <span className="px-2 py-0.5 text-[10px] font-mono border border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]">
+                                DISETUJUI TAYANG
+                              </span>
+                            )}
+                            {modStatus === 'rejected' && (
+                              <span className="px-2 py-0.5 text-[10px] font-mono border border-[#E05A3A]/60 bg-[#E05A3A]/10 text-[#E05A3A]">
+                                DITOLAK KURASI
+                              </span>
+                            )}
+
+                            {/* Indikator Pernyataan Lisensi */}
+                            {item.licenseAccepted && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-500">
+                                Lisensi ✓
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-zinc-500">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectCreator(item.creatorUsername)
+                              }
+                              className="text-[#E05A3A] hover:underline"
+                            >
+                              @{item.creatorUsername}
+                            </button>
+                            <span>•</span>
+                            <span>{formatRupiah(item.price)}</span>
+                            <span>•</span>
+                            <span>
+                              {item.format} ({item.fileSize})
+                            </span>
+                            <span>•</span>
+                            <span>{item.salesCount} terjual</span>
+                            <span>•</span>
+                            <button
+                              type="button"
+                              onClick={() => onOpenPrivatePage(item.slug)}
+                              className="inline-flex items-center gap-0.5 text-zinc-700 dark:text-zinc-300 hover:text-[#E05A3A] underline"
+                            >
+                              <span>/s/{item.slug}</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          </div>
+
+                          {item.moderationNote && (
+                            <div className="text-[11px] font-mono text-[#E05A3A]">
+                              Catatan Penolakan: {item.moderationNote}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Tombol Aksi Kurasi & Moderasi */}
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {item.filePath && (
+                          <button
+                            type="button"
+                            onClick={() => handleInspectDownload(item)}
+                            disabled={isDownloading}
+                            title="Unduh file produk untuk memeriksa kelayakan konten"
+                            className="px-2.5 py-1.5 text-xs font-mono border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-zinc-900 dark:hover:border-zinc-400 flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {isDownloading ? 'Mengunduh...' : 'Cek File'}
+                            </span>
+                          </button>
+                        )}
+
+                        {modStatus !== 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleModerateProduct(item, 'approved')
+                            }
+                            disabled={isBusy}
+                            className="px-2.5 py-1.5 text-xs font-mono font-semibold bg-[#3D7A5A] hover:bg-[#316449] text-white flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Setujui</span>
+                          </button>
+                        )}
+
+                        {!isRejecting && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingId(item.id);
+                              setConfirmDeleteId(null);
+                              setRejectNotes((prev) => ({
+                                ...prev,
+                                [item.id]:
+                                  prev[item.id] ?? item.moderationNote ?? '',
+                              }));
+                            }}
+                            disabled={isBusy}
+                            className="px-2.5 py-1.5 text-xs font-mono border border-amber-600/60 text-amber-700 dark:text-amber-300 hover:bg-amber-600 hover:text-white flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            <span>Tolak</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleProductVisibility(item)}
+                          disabled={isBusy}
+                          title="Ubah visibilitas produk"
+                          className={`px-2.5 py-1.5 text-xs font-mono border flex items-center gap-1.5 disabled:opacity-50 ${
+                            item.visibility === 'public'
+                              ? 'border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]'
+                              : 'border-zinc-400/50 bg-zinc-500/10 text-zinc-600 dark:text-zinc-300'
+                          }`}
+                        >
+                          {item.visibility === 'public' ? (
+                            <>
+                              <Globe className="w-3.5 h-3.5" />
+                              <span>Publik</span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Private</span>
+                            </>
+                          )}
+                        </button>
+
+                        {!isConfirming && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(item.id);
+                              setRejectingId(null);
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-mono border border-[#E05A3A]/50 text-[#E05A3A] hover:bg-[#E05A3A] hover:text-white transition-colors flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Panel Alasan Penolakan Kurasi */}
+                    {isRejecting && (
+                      <div className="p-3 border border-amber-600/60 bg-amber-500/10 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs">
+                        <input
+                          type="text"
+                          value={rejectNotes[item.id] || ''}
+                          onChange={(e) =>
+                            setRejectNotes((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Alasan penolakan (contoh: File kosong / melanggar hak cipta / deskripsi tidak sesuai)..."
+                          className="flex-1 px-3 py-1.5 text-xs bg-white dark:bg-[#111114] border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setRejectingId(null)}
+                            disabled={isBusy}
+                            className="px-2.5 py-1.5 font-mono border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleModerateProduct(item, 'rejected')
+                            }
+                            disabled={isBusy}
+                            className="px-3 py-1.5 font-mono bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-50"
+                          >
+                            {isBusy ? 'Menyimpan...' : 'Konfirmasi Tolak'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Panel Konfirmasi Hapus Permanen */}
+                    {isConfirming && (
+                      <div className="p-2.5 border border-[#E05A3A] bg-[#E05A3A]/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-zinc-900 dark:text-zinc-100">
+                          Moderasi Admin: Hapus permanen produk & file milik @
+                          {item.creatorUsername}?
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={isBusy}
+                            className="px-2.5 py-1 font-mono border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(item)}
+                            disabled={isBusy}
+                            className="px-2.5 py-1 font-mono bg-[#E05A3A] text-white font-semibold disabled:opacity-50"
+                          >
+                            {isBusy ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-8 text-center text-xs text-zinc-500">
+              Tidak ada produk yang ditemukan pada filter ini.
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 2: MONITOR PENJUALAN */}
       {activeTab === 'orders' && (
         <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
           <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -446,7 +941,9 @@ export default function AdminDashboard({
                           @{ord.creatorUsername}
                         </button>
                         <span className="text-zinc-400">•</span>
-                        <span className="font-mono text-zinc-500">{ord.time}</span>
+                        <span className="font-mono text-zinc-500">
+                          {ord.time}
+                        </span>
                       </div>
                       <div className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
                         {ord.productTitle}
@@ -465,7 +962,9 @@ export default function AdminDashboard({
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono border border-amber-600/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">
                           <Clock className="w-3 h-3" />
-                          <span>Ditahan ({formatHoldCountdown(ord.availableAt)})</span>
+                          <span>
+                            Ditahan ({formatHoldCountdown(ord.availableAt)})
+                          </span>
                         </span>
                       )}
 
@@ -490,157 +989,12 @@ export default function AdminDashboard({
         </section>
       )}
 
-      {/* TAB 2: MODERASI & HAPUS PRODUK */}
-      {activeTab === 'products' && (
-        <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
-          <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span className="text-xs font-mono uppercase text-zinc-500">
-              Semua Produk Platform (Publik & Private Link)
-            </span>
-            <div className="relative w-full sm:w-72">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={productQuery}
-                onChange={(e) => setProductQuery(e.target.value)}
-                placeholder="Cari judul produk, @seller, slug..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
-              />
-            </div>
-          </div>
-
-          {filteredProducts.length > 0 ? (
-            <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {filteredProducts.map((item) => {
-                const isConfirming = confirmDeleteId === item.id;
-                const isBusy = busyId === item.id;
-
-                return (
-                  <div key={item.id} className="p-4 flex flex-col gap-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {item.coverUrl && (
-                          <img
-                            src={item.coverUrl}
-                            alt={item.title}
-                            className="w-14 h-10 object-cover border border-zinc-200 dark:border-zinc-800 shrink-0"
-                          />
-                        )}
-                        <div className="space-y-1 min-w-0">
-                          <div className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">
-                            {item.title}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-zinc-500">
-                            <button
-                              type="button"
-                              onClick={() => onSelectCreator(item.creatorUsername)}
-                              className="text-[#E05A3A] hover:underline"
-                            >
-                              @{item.creatorUsername}
-                            </button>
-                            <span>•</span>
-                            <span>{formatRupiah(item.price)}</span>
-                            <span>•</span>
-                            <span>
-                              {item.format} ({item.fileSize})
-                            </span>
-                            <span>•</span>
-                            <span>{item.salesCount} terjual</span>
-                            <span>•</span>
-                            <button
-                              type="button"
-                              onClick={() => onOpenPrivatePage(item.slug)}
-                              className="inline-flex items-center gap-0.5 text-zinc-700 dark:text-zinc-300 hover:text-[#E05A3A] underline"
-                            >
-                              <span>/s/{item.slug}</span>
-                              <ArrowUpRight className="w-3 h-3" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleProductVisibility(item)}
-                          disabled={isBusy}
-                          title="Ubah visibilitas produk"
-                          className={`px-2.5 py-1.5 text-xs font-mono border flex items-center gap-1.5 disabled:opacity-50 ${
-                            item.visibility === 'public'
-                              ? 'border-[#3D7A5A]/50 bg-[#3D7A5A]/10 text-[#3D7A5A] dark:text-[#6CC094]'
-                              : 'border-amber-600/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
-                          {item.visibility === 'public' ? (
-                            <>
-                              <Globe className="w-3.5 h-3.5" />
-                              <span>Publik</span>
-                            </>
-                          ) : (
-                            <>
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Private</span>
-                            </>
-                          )}
-                        </button>
-
-                        {!isConfirming && (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(item.id)}
-                            className="px-2.5 py-1.5 text-xs font-mono border border-[#E05A3A]/50 text-[#E05A3A] hover:bg-[#E05A3A] hover:text-white transition-colors flex items-center gap-1"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {isConfirming && (
-                      <div className="p-2.5 border border-[#E05A3A] bg-[#E05A3A]/10 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="text-zinc-900 dark:text-zinc-100">
-                          Moderasi Admin: Hapus permanen produk & file milik @
-                          {item.creatorUsername}?
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            disabled={isBusy}
-                            className="px-2.5 py-1 font-mono border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteProduct(item)}
-                            disabled={isBusy}
-                            className="px-2.5 py-1 font-mono bg-[#E05A3A] text-white font-semibold disabled:opacity-50"
-                          >
-                            {isBusy ? 'Menghapus...' : 'Ya, Hapus Permanen'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="p-8 text-center text-xs text-zinc-500">
-              Tidak ada produk yang ditemukan.
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 3: MONITOR & PROSES WITHDRAWAL */}
+      {/* TAB 3: MONITOR, AUDIT & PROSES WITHDRAWAL */}
       {activeTab === 'withdrawals' && (
         <section className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
           <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-mono uppercase text-zinc-500">
-              Daftar Penarikan Dana Penjual
+              Daftar Penarikan Dana Penjual & Audit Sumber Saldo
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               {[
@@ -669,6 +1023,7 @@ export default function AdminDashboard({
             <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
               {filteredWithdrawals.map((wd) => {
                 const isBusy = busyId === wd.id;
+                const audit = getWithdrawalAuditSummary(wd.creatorUsername);
 
                 return (
                   <div key={wd.id} className="p-4 space-y-3 text-xs">
@@ -683,7 +1038,9 @@ export default function AdminDashboard({
                             @{wd.creatorUsername}
                           </span>
                           <span className="text-zinc-400">•</span>
-                          <span className="font-mono text-zinc-500">{wd.time}</span>
+                          <span className="font-mono text-zinc-500">
+                            {wd.time}
+                          </span>
                         </div>
                         <div className="font-medium text-zinc-900 dark:text-zinc-100">
                           Tujuan: {wd.provider} — {wd.accountNumber} (a.n.{' '}
@@ -726,6 +1083,44 @@ export default function AdminDashboard({
                           </div>
                         </div>
                       </div>
+                    </div>
+
+                    {/* Ringkasan Audit Sumber Transaksi Kreator */}
+                    <div className="p-2.5 border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#111114] space-y-1.5 text-[11px] font-mono">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-zinc-600 dark:text-zinc-300">
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <Users className="w-3.5 h-3.5 text-[#E05A3A]" />
+                          <span>
+                            Audit Sumber Dana: {audit.settledCount}/
+                            {audit.totalOrders} order lolos 36 jam (
+                            {formatRupiah(audit.settledNetTotal)})
+                          </span>
+                        </span>
+                        <span>Pembeli Unik: {audit.uniqueBuyers} email</span>
+                      </div>
+
+                      {audit.repeatBuyers.length > 0 && (
+                        <div className="text-amber-700 dark:text-amber-300">
+                          Perhatian — Terdeteksi pembeli berulang:{' '}
+                          {audit.repeatBuyers
+                            .map(([email, cnt]) => `${email} (${cnt}×)`)
+                            .join(', ')}
+                        </div>
+                      )}
+
+                      {audit.recentOrders.length > 0 && (
+                        <div className="text-zinc-500 truncate">
+                          Invoice terbaru:{' '}
+                          {audit.recentOrders
+                            .map(
+                              (o) =>
+                                `${o.id} (${o.buyerEmail} • ${formatRupiah(
+                                  o.netAmount
+                                )})`
+                            )
+                            .join(' | ')}
+                        </div>
+                      )}
                     </div>
 
                     {wd.status === 'pending' && (
@@ -780,14 +1175,14 @@ export default function AdminDashboard({
         </section>
       )}
 
-      {/* TAB 4: PENGATURAN WEB & TARIF MONETISASI */}
+      {/* TAB 4: PENGATURAN WEB, KONTAK & TARIF MONETISASI */}
       {activeTab === 'settings' && (
         <form
           onSubmit={handleSaveSettings}
           className="max-w-2xl p-5 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417] space-y-5"
         >
           <div className="text-xs font-mono uppercase text-zinc-500">
-            Konfigurasi Umum Website & Monetisasi
+            Konfigurasi Umum Website, Kontak Bantuan & Monetisasi
           </div>
 
           <div className="space-y-1">
@@ -801,6 +1196,36 @@ export default function AdminDashboard({
               onChange={(e) => setSiteName(e.target.value)}
               className="w-full px-3 py-2 text-sm font-mono bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Email Dukungan Pembeli (Footer)
+              </label>
+              <input
+                type="email"
+                required
+                value={supportEmail}
+                onChange={(e) => setSupportEmail(e.target.value)}
+                placeholder="support@belanja.cv"
+                className="w-full px-3 py-2 text-xs font-mono bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                WhatsApp Admin (Format 628...)
+              </label>
+              <input
+                type="text"
+                required
+                value={supportWhatsapp}
+                onChange={(e) => setSupportWhatsapp(e.target.value)}
+                placeholder="6281234567890"
+                className="w-full px-3 py-2 text-xs font-mono bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

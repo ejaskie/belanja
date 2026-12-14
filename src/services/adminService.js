@@ -130,7 +130,6 @@ export async function updatePlatformSettings(nextSettings) {
     .select()
     .single();
 
-  // Fallback aman jika kolom support_email / support_whatsapp belum ditambahkan di tabel
   if (
     error &&
     /support_email|support_whatsapp/i.test(error.message || '')
@@ -179,6 +178,45 @@ export async function fetchAdminOperationsData() {
   return {
     orders: (ordersRes.data || []).map(mapOrderFromDb),
     withdrawals: (withdrawalsRes.data || []).map(mapWithdrawalFromDb),
+  };
+}
+
+export async function adminModerateProduct({
+  productId,
+  status, // 'approved' | 'rejected' | 'pending_review'
+  note = '',
+}) {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase belum terhubung.');
+  }
+
+  if (!['approved', 'rejected', 'pending_review'].includes(status)) {
+    throw new Error('Status moderasi tidak valid.');
+  }
+
+  const cleanNote = String(note || '').trim();
+  if (status === 'rejected' && !cleanNote) {
+    throw new Error('Tuliskan alasan penolakan produk untuk kreator.');
+  }
+
+  const { data, error } = await supabase
+    .from('products')
+    .update({
+      moderation_status: status,
+      moderation_note: status === 'approved' ? '' : cleanNote,
+      moderated_at: new Date().toISOString(),
+    })
+    .eq('id', productId)
+    .select('id, moderation_status, moderation_note, moderated_at')
+    .single();
+
+  if (error) throw error;
+
+  return {
+    id: data.id,
+    moderationStatus: data.moderation_status,
+    moderationNote: data.moderation_note || '',
+    moderatedAt: data.moderated_at || null,
   };
 }
 

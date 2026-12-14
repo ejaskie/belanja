@@ -38,9 +38,14 @@ export default function HomeExplore({
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [copiedId, setCopiedId] = useState(null);
 
-  // Hanya tampilkan produk berstatus publik di Beranda Utama
+  // Hanya tampilkan produk publik yang sudah disetujui kurasi Admin (approved)
   const publicProducts = useMemo(
-    () => products.filter((p) => p.visibility === 'public'),
+    () =>
+      products.filter(
+        (p) =>
+          p.visibility === 'public' &&
+          (p.moderationStatus || 'approved') === 'approved'
+      ),
     [products]
   );
 

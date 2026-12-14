@@ -252,6 +252,13 @@ export default function App() {
       setTimeout(() => setDbError(''), 4000);
       return;
     }
+    if ((product.moderationStatus || 'approved') !== 'approved') {
+      setDbError(
+        'Produk ini belum lolos kurasi Admin dan belum dapat dibeli.'
+      );
+      setTimeout(() => setDbError(''), 4000);
+      return;
+    }
     setCheckoutProduct(product);
   };
 
@@ -359,7 +366,13 @@ export default function App() {
     setWithdrawals((prev) => [newWithdrawal, ...prev]);
   };
 
-  const publicCount = products.filter((p) => p.visibility === 'public').length;
+  const approvedProducts = products.filter(
+    (p) => (p.moderationStatus || 'approved') === 'approved'
+  );
+
+  const publicCount = approvedProducts.filter(
+    (p) => p.visibility === 'public'
+  ).length;
 
   const activeCreator =
     route.name === 'creator'
@@ -403,8 +416,8 @@ export default function App() {
                 dbSource === 'supabase'
                   ? 'bg-[#3D7A5A]'
                   : dbSource === 'loading'
-                  ? 'bg-amber-500'
-                  : 'bg-zinc-400'
+                    ? 'bg-amber-500'
+                    : 'bg-zinc-400'
               }`}
             />
             <span>
@@ -430,7 +443,7 @@ export default function App() {
       <div className="flex-1">
         {route.name === 'home' && (
           <HomeExplore
-            products={products}
+            products={approvedProducts}
             creators={creators}
             onSelectCreator={(username) =>
               navigate({ name: 'creator', username })
@@ -517,6 +530,13 @@ export default function App() {
                     p.id === productId
                       ? { ...p, visibility: nextVisibility }
                       : p
+                  )
+                )
+              }
+              onProductModerated={(moderated) =>
+                setProducts((prev) =>
+                  prev.map((p) =>
+                    p.id === moderated.id ? { ...p, ...moderated } : p
                   )
                 )
               }
