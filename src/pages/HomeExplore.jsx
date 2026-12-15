@@ -10,6 +10,7 @@ import {
   ShoppingBag,
   PackageOpen,
   FileText,
+  Star,
 } from 'lucide-react';
 import { CATEGORIES, formatRupiah } from '../data/mockCatalog';
 
@@ -25,6 +26,7 @@ function getCreatorInitials(creator, username) {
 export default function HomeExplore({
   products = [],
   creators = [],
+  ratingMap = {},
   onSelectCreator,
   onOpenPrivatePage,
   onBuy,
@@ -34,7 +36,7 @@ export default function HomeExplore({
     CATEGORIES[0] || 'Semua'
   );
   const [formatFilter, setFormatFilter] = useState('ALL');
-  const [sortBy, setSortBy] = useState('popular'); // 'popular' | 'newest' | 'price_low' | 'price_high'
+  const [sortBy, setSortBy] = useState('popular'); // 'popular' | 'top_rated' | 'newest' | 'price_low' | 'price_high'
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [copiedId, setCopiedId] = useState(null);
 
@@ -112,6 +114,12 @@ export default function HomeExplore({
     });
 
     return [...list].sort((a, b) => {
+      if (sortBy === 'top_rated') {
+        const rA = ratingMap[a.id]?.average || 0;
+        const rB = ratingMap[b.id]?.average || 0;
+        if (rB !== rA) return rB - rA;
+        return (ratingMap[b.id]?.count || 0) - (ratingMap[a.id]?.count || 0);
+      }
       if (sortBy === 'newest') {
         return String(b.createdAt || '').localeCompare(
           String(a.createdAt || '')
@@ -132,6 +140,7 @@ export default function HomeExplore({
     search,
     sortBy,
     creatorMap,
+    ratingMap,
   ]);
 
   const handleCopyProductLink = async (product) => {
@@ -187,6 +196,7 @@ export default function HomeExplore({
               className="min-w-0 flex-1 sm:flex-initial px-2.5 sm:px-3 py-2 text-xs bg-white dark:bg-[#141417] border border-zinc-300 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 truncate focus:outline-none focus:border-[#E05A3A]"
             >
               <option value="popular">Terpopuler</option>
+              <option value="top_rated">Rating Tertinggi</option>
               <option value="newest">Terbaru</option>
               <option value="price_low">Termurah</option>
               <option value="price_high">Termahal</option>
@@ -221,7 +231,7 @@ export default function HomeExplore({
           </div>
         </div>
 
-        {/* Bar Kategori (Horizontal Scroll Terisolasi di Mobile) */}
+        {/* Bar Kategori */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {CATEGORIES.map((cat) => {
             const active = selectedCategory === cat;
@@ -300,6 +310,7 @@ export default function HomeExplore({
               product.creatorUsername
             );
             const isCopied = copiedId === product.id;
+            const ratingInfo = ratingMap[product.id];
 
             return (
               <article
@@ -332,6 +343,17 @@ export default function HomeExplore({
                     <span className="absolute top-2.5 left-2.5 px-2 py-0.5 text-[11px] font-medium bg-black/80 text-zinc-100 border border-zinc-700/80">
                       {product.category}
                     </span>
+
+                    {/* Badge Rating Bintang (Jika Sudah Ada Ulasan) */}
+                    {ratingInfo?.count > 0 && (
+                      <span className="absolute top-2.5 right-2.5 px-2 py-0.5 text-[11px] font-mono font-semibold bg-black/85 text-amber-300 border border-amber-500/40 inline-flex items-center gap-1">
+                        <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                        <span>{ratingInfo.average}</span>
+                        <span className="text-zinc-400">
+                          ({ratingInfo.count})
+                        </span>
+                      </span>
+                    )}
 
                     {/* Badge Format */}
                     <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 text-[11px] font-mono font-semibold bg-black/85 text-zinc-200 border border-zinc-700">
@@ -382,8 +404,16 @@ export default function HomeExplore({
                     <div className="font-mono font-bold text-sm sm:text-base text-zinc-900 dark:text-zinc-100 tabular-nums">
                       {formatRupiah(product.price)}
                     </div>
-                    <div className="text-[11px] font-mono text-zinc-500">
-                      {product.salesCount} terjual
+                    <div className="text-[11px] font-mono text-zinc-500 flex items-center gap-1.5">
+                      <span>{product.salesCount} terjual</span>
+                      {ratingInfo?.count > 0 && (
+                        <>
+                          <span>•</span>
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                            ★ {ratingInfo.average}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -431,6 +461,7 @@ export default function HomeExplore({
         <section className="divide-y divide-zinc-200 dark:divide-zinc-800 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#141417]">
           {filteredProducts.map((product) => {
             const isCopied = copiedId === product.id;
+            const ratingInfo = ratingMap[product.id];
 
             return (
               <article
@@ -472,6 +503,14 @@ export default function HomeExplore({
                       <span>
                         {product.format} ({product.fileSize})
                       </span>
+                      {ratingInfo?.count > 0 && (
+                        <>
+                          <span>•</span>
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                            ★ {ratingInfo.average} ({ratingInfo.count})
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <h2

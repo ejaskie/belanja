@@ -11,11 +11,22 @@ import {
   Copy,
   Check,
   Receipt,
+  Star,
+  Send,
 } from 'lucide-react';
 import { formatRupiah } from '../data/mockCatalog';
 import { verifyAndDownloadPurchasedFile } from '../services/storageService';
+import {
+  submitVerifiedProductReview,
+  maskBuyerEmail,
+} from '../services/reviewService';
 
-export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
+export default function CheckoutDrawer({
+  product,
+  onClose,
+  onConfirmOrder,
+  onReviewSubmitted,
+}) {
   const [mode, setMode] = useState('buy'); // 'buy' | 'claim'
   const [buyerEmail, setBuyerEmail] = useState('');
   const [step, setStep] = useState('qris'); // 'qris' | 'paid'
@@ -29,6 +40,14 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
   const [claimInvoice, setClaimInvoice] = useState('');
   const [claimEmail, setClaimEmail] = useState('');
   const [claimSuccess, setClaimSuccess] = useState('');
+
+  // State rating & ulasan setelah pembelian sukses
+  const [rating, setRating] = useState(5);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [submittedReview, setSubmittedReview] = useState(null);
+  const [reviewError, setReviewError] = useState('');
 
   if (!product) return null;
 
@@ -107,6 +126,29 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
     }
   };
 
+  const handleSendReview = async (e) => {
+    e.preventDefault();
+    if (submittingReview || !confirmedOrder) return;
+
+    setSubmittingReview(true);
+    setReviewError('');
+    try {
+      const created = await submitVerifiedProductReview({
+        orderId: confirmedOrder.id,
+        productId: product.id,
+        buyerEmail: confirmedOrder.buyerEmail,
+        rating,
+        comment: reviewComment,
+      });
+      setSubmittedReview(created);
+      onReviewSubmitted?.(created);
+    } catch (err) {
+      setReviewError(err.message || 'Gagal menyimpan ulasan produk.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
   const handleCopyInvoice = () => {
     if (!confirmedOrder?.id) return;
     navigator.clipboard?.writeText(confirmedOrder.id);
@@ -123,6 +165,11 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
     setClaimInvoice('');
     setClaimEmail('');
     setClaimSuccess('');
+    setRating(5);
+    setHoverRating(0);
+    setReviewComment('');
+    setSubmittedReview(null);
+    setReviewError('');
     onClose();
   };
 
@@ -200,7 +247,10 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
                   VERIFIKASI BUKTI PEMBAYARAN
                 </div>
                 <p>
-                  Masukkan Nomor Invoice (<span className="font-mono">INV-XXXXXX</span>) dan email yang digunakan saat pembelian untuk membuka kembali akses unduhan terenkripsi.
+                  Masukkan Nomor Invoice (
+                  <span className="font-mono">INV-XXXXXX</span>) dan email yang
+                  digunakan saat pembelian untuk membuka kembali akses unduhan
+                  terenkripsi.
                 </p>
               </div>
 
@@ -214,7 +264,9 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
                     type="text"
                     required
                     value={claimInvoice}
-                    onChange={(e) => setClaimInvoice(e.target.value.toUpperCase())}
+                    onChange={(e) =>
+                      setClaimInvoice(e.target.value.toUpperCase())
+                    }
                     placeholder="INV-123456"
                     className="w-full pl-9 pr-3 py-2.5 text-sm font-mono bg-white dark:bg-[#16161A] border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#E05A3A]"
                   />
@@ -309,7 +361,8 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
                   <QrCode className="w-28 h-28 text-zinc-900 dark:text-zinc-100 stroke-[1.5]" />
                 </div>
                 <p className="text-[11px] text-zinc-500 max-w-xs">
-                  Klik tombol di bawah untuk mensimulasikan pembayaran QRIS berhasil dan mencatat transaksi ke database.
+                  Klik tombol di bawah untuk mensimulasikan pembayaran QRIS
+                  berhasil dan mencatat transaksi ke database.
                 </p>
               </div>
 
@@ -398,6 +451,104 @@ export default function CheckoutDrawer({ product, onClose, onConfirmOrder }) {
                   Produk demo ini tidak memiliki lampiran file fisik di Storage.
                 </div>
               )}
+
+              {/* Widget Bintang 1-5 & Ulasan Pembeli Terverifikasi */}
+              <div className="p-4 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#16161A] space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono uppercase font-semibold text-zinc-900 dark:text-zinc-100">
+                    Beri Rating & Ulasan Produk
+                  </span>
+                  <span className="text-[10px] font-mono text-zinc-500">
+                    Tampil sebagai {maskBuyerEmail(confirmedOrder?.buyerEmail)}
+                  </span>
+                </div>
+
+                {submittedReview ? (
+                  <div className="p-3 border border-[#3D7A5A]/50 bg-[#3D7A5A]/10 space-y-1.5 text-xs">
+                    <div className="flex items-center gap-1 text-amber-500">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Star
+                          key={n}
+                          className={`w-3.5 h-3.5 ${
+                            n <= submittedReview.rating
+                              ? 'fill-amber-400 text-amber-400'
+                              : 'text-zinc-300 dark:text-zinc-700'
+                          }`}
+                        />
+                      ))}
+                      <span className="ml-1 font-mono text-[11px] text-[#3D7A5A] dark:text-[#6CC094]">
+                        Ulasan Terkirim!
+                      </span>
+                    </div>
+                    <p className="text-zinc-800 dark:text-zinc-200">
+                      <span className="font-mono font-semibold">
+                        {submittedReview.maskedEmail}:
+                      </span>{' '}
+                      {submittedReview.comment}
+                    </p>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSendReview} className="space-y-3">
+                    {/* Pemilih Bintang 1-5 */}
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((starVal) => {
+                        const active = (hoverRating || rating) >= starVal;
+                        return (
+                          <button
+                            key={starVal}
+                            type="button"
+                            onMouseEnter={() => setHoverRating(starVal)}
+                            onMouseLeave={() => setHoverRating(0)}
+                            onClick={() => setRating(starVal)}
+                            aria-label={`Beri ${starVal} bintang`}
+                            className="p-1 transition-transform hover:scale-110"
+                          >
+                            <Star
+                              className={`w-6 h-6 ${
+                                active
+                                  ? 'fill-amber-400 text-amber-400'
+                                  : 'text-zinc-300 dark:text-zinc-700'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })}
+                      <span className="ml-2 text-xs font-mono text-zinc-500">
+                        {rating}/5 Bintang
+                      </span>
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      required
+                      maxLength={400}
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      placeholder="Tulis pengalamanmu setelah mengunduh file ini (contoh: wah produknya bagus dan rapi)..."
+                      className="w-full p-2.5 text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#E05A3A]"
+                    />
+
+                    {reviewError && (
+                      <div className="text-[11px] text-[#E05A3A]">
+                        {reviewError}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={submittingReview}
+                      className="w-full py-2 px-3 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {submittingReview
+                          ? 'Mengirim Ulasan...'
+                          : 'Kirim Ulasan Terverifikasi'}
+                      </span>
+                    </button>
+                  </form>
+                )}
+              </div>
             </div>
           )}
         </div>

@@ -6,6 +6,7 @@ import {
   Link2,
   Check,
   ShoppingBag,
+  Star,
 } from 'lucide-react';
 import ProductCover from './ProductCover';
 import { formatRupiah } from '../data/mockCatalog';
@@ -13,6 +14,7 @@ import { formatRupiah } from '../data/mockCatalog';
 export default function ProductCard({
   product,
   creator,
+  ratingInfo = null,
   viewMode = 'grid',
   showVisibilityBadge = false,
   onSelectCreator,
@@ -65,6 +67,14 @@ export default function ProductCard({
               <span className="text-zinc-500 dark:text-zinc-400">
                 {product.category}
               </span>
+              {ratingInfo?.count > 0 && (
+                <>
+                  <span className="text-zinc-300 dark:text-zinc-700">•</span>
+                  <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">
+                    ★ {ratingInfo.average} ({ratingInfo.count})
+                  </span>
+                </>
+              )}
               {showVisibilityBadge && (
                 <span
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono border ${
@@ -165,7 +175,7 @@ export default function ProductCard({
               {product.category}
             </span>
 
-            {showVisibilityBadge && (
+            {showVisibilityBadge ? (
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono border ${
                   product.visibility === 'public'
@@ -183,6 +193,14 @@ export default function ProductCard({
                   </>
                 )}
               </span>
+            ) : (
+              ratingInfo?.count > 0 && (
+                <span className="px-2 py-0.5 text-[10px] font-mono font-semibold bg-[#0D0D0F]/90 text-amber-300 border border-amber-500/40 inline-flex items-center gap-1">
+                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                  <span>{ratingInfo.average}</span>
+                  <span className="text-zinc-400">({ratingInfo.count})</span>
+                </span>
+              )
             )}
           </div>
         </div>
@@ -224,8 +242,16 @@ export default function ProductCard({
           <div className="font-mono font-semibold text-sm text-zinc-900 dark:text-zinc-100 tabular-nums">
             {formatRupiah(product.price)}
           </div>
-          <div className="text-[11px] font-mono text-zinc-500">
-            {product.salesCount} terjual
+          <div className="text-[11px] font-mono text-zinc-500 flex items-center gap-1.5">
+            <span>{product.salesCount} terjual</span>
+            {ratingInfo?.count > 0 && (
+              <>
+                <span>•</span>
+                <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                  ★ {ratingInfo.average}
+                </span>
+              </>
+            )}
           </div>
         </div>
 

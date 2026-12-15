@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -8,6 +8,7 @@ import {
   Globe,
   Lock,
   PackageOpen,
+  Star,
 } from 'lucide-react';
 import ProductCard from '../components/ProductCard';
 
@@ -15,6 +16,7 @@ export default function CreatorStorefront({
   creator,
   creators,
   products,
+  ratingMap = {},
   onSelectCreator,
   onOpenPrivatePage,
   onBackHome,
@@ -23,14 +25,38 @@ export default function CreatorStorefront({
   const [visibilityFilter, setVisibilityFilter] = useState('all'); // 'all' | 'public' | 'private'
   const [copiedStore, setCopiedStore] = useState(false);
 
+  // Hanya tampilkan produk yang sudah disetujui kurasi Admin di etalase publik
+  const creatorProducts = useMemo(() => {
+    if (!creator) return [];
+    return products.filter(
+      (p) =>
+        p.creatorUsername === creator.username &&
+        (p.moderationStatus || 'approved') === 'approved'
+    );
+  }, [products, creator]);
+
+  // Hitung rata-rata rating keseluruhan kreator dari seluruh produknya
+  const creatorRatingStats = useMemo(() => {
+    let weightedSum = 0;
+    let totalReviews = 0;
+
+    for (const p of creatorProducts) {
+      const info = ratingMap[p.id];
+      if (info && info.count > 0) {
+        weightedSum += info.average * info.count;
+        totalReviews += info.count;
+      }
+    }
+
+    if (totalReviews === 0) return null;
+    return {
+      average: (weightedSum / totalReviews).toFixed(1),
+      count: totalReviews,
+    };
+  }, [creatorProducts, ratingMap]);
+
   if (!creator) return null;
 
-  // Hanya tampilkan produk yang sudah disetujui kurasi Admin di etalase publik
-  const creatorProducts = products.filter(
-    (p) =>
-      p.creatorUsername === creator.username &&
-      (p.moderationStatus || 'approved') === 'approved'
-  );
   const publicItems = creatorProducts.filter((p) => p.visibility === 'public');
   const privateItems = creatorProducts.filter((p) => p.visibility === 'private');
 
@@ -99,6 +125,15 @@ export default function CreatorStorefront({
               <span className="font-mono text-xs text-zinc-500 break-all">
                 belanja.cv/@{creator.username}
               </span>
+              {creatorRatingStats && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                  <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
+                  <span>{creatorRatingStats.average}</span>
+                  <span className="opacity-75">
+                    ({creatorRatingStats.count} ulasan)
+                  </span>
+                </span>
+              )}
             </div>
 
             {creator.role && (
@@ -205,6 +240,7 @@ export default function CreatorStorefront({
               key={product.id}
               product={product}
               creator={creator}
+              ratingInfo={ratingMap[product.id]}
               viewMode="grid"
               showVisibilityBadge={true}
               onSelectCreator={onSelectCreator}

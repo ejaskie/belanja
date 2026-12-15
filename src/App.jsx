@@ -24,6 +24,7 @@ import {
   checkIsAdmin,
   fetchPlatformSettings,
 } from './services/adminService';
+import { fetchAllRatingSummaries } from './services/reviewService';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import HomeExplore from './pages/HomeExplore';
@@ -75,6 +76,7 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [creators, setCreators] = useState([]);
   const [products, setProducts] = useState([]);
+  const [ratingMap, setRatingMap] = useState({});
   const [orders, setOrders] = useState([]);
   const [withdrawals, setWithdrawals] = useState([]);
   const [platformSettings, setPlatformSettings] = useState(
@@ -115,14 +117,16 @@ export default function App() {
 
     async function loadInitialData() {
       try {
-        const [snapshot, settings] = await Promise.all([
+        const [snapshot, settings, ratings] = await Promise.all([
           fetchCatalogSnapshot(),
           fetchPlatformSettings(),
+          fetchAllRatingSummaries(),
         ]);
         if (!active) return;
         setCreators(snapshot.creators);
         setProducts(snapshot.products);
         setPlatformSettings(settings);
+        setRatingMap(ratings || {});
         setDbSource(snapshot.source);
         setDbError('');
       } catch (err) {
@@ -362,6 +366,28 @@ export default function App() {
     return savedOrder;
   };
 
+  // Perbarui rata-rata bintang produk secara instan setelah pembeli mengirim ulasan
+  const handleReviewSubmitted = (newReview) => {
+    if (!newReview?.productId) return;
+    setRatingMap((prev) => {
+      const current = prev[newReview.productId] || { average: 0, count: 0 };
+      const nextCount = current.count + 1;
+      const nextAvg = Number(
+        (
+          (current.average * current.count + Number(newReview.rating || 5)) /
+          nextCount
+        ).toFixed(1)
+      );
+      return {
+        ...prev,
+        [newReview.productId]: {
+          average: nextAvg,
+          count: nextCount,
+        },
+      };
+    });
+  };
+
   const handleWithdrawalCreated = (newWithdrawal) => {
     setWithdrawals((prev) => [newWithdrawal, ...prev]);
   };
@@ -445,6 +471,7 @@ export default function App() {
           <HomeExplore
             products={approvedProducts}
             creators={creators}
+            ratingMap={ratingMap}
             onSelectCreator={(username) =>
               navigate({ name: 'creator', username })
             }
@@ -458,6 +485,7 @@ export default function App() {
             creator={activeCreator}
             creators={creators}
             products={products}
+            ratingMap={ratingMap}
             onSelectCreator={(username) =>
               navigate({ name: 'creator', username })
             }
@@ -569,6 +597,7 @@ export default function App() {
         product={checkoutProduct}
         onClose={() => setCheckoutProduct(null)}
         onConfirmOrder={handleConfirmOrder}
+        onReviewSubmitted={handleReviewSubmitted}
       />
     </div>
   );
